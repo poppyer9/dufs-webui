@@ -1,0 +1,353 @@
+import { describe, expect, test } from "bun:test";
+import {
+  DufsApiError,
+  DufsClient,
+  browserPathToDirHref,
+  buildDirJsonUrl,
+  buildDirUrl,
+  buildEntryUrl,
+  decodeBase64Utf8,
+  parseInitialPayload,
+  type DufsTransport,
+  type IndexPayload,
+} from "../../src/api/dufsClient";
+
+function encodeBase64Utf8(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+describe("DufsClient payload decoding, normalization & URL building", () => {
+  test("decodes UTF-8 base64 __INDEX_DATA__ with CJK and emoji names intact", () => {
+    const payload: IndexPayload = {
+      href: "/训练日志/🚀run",
+      kind: "Index",
+      uri_prefix: "/sub/",
+      allow_upload: true,
+      allow_delete: false,
+      allow_search: true,
+      allow_archive: true,
+      dir_exists: true,
+      auth: false,
+      user: null,
+      paths: [
+        {
+          path_type: "File",
+          name: "指标-📊.jsonl",
+          mtime: 1765300000000,
+          size: 2048,
+        },
+      ],
+    };
+
+    const b64 = encodeBase64Utf8(JSON.stringify(payload));
+    expect(decodeBase64Utf8(b64)).toBe(JSON.stringify(payload));
+
+    const boot = parseInitialPayload(b64);
+    expect(boot.mode).toBe("index");
+    if (boot.mode !== "index") throw new Error("expected index boot");
+    expect(boot.directory.href).toBe("/训练日志/🚀run");
+    expect(boot.directory.uri_prefix).toBe("/sub/");
+    expect(boot.directory.paths[0].name).toBe("指标-📊.jsonl");
+  });
+
+  test("normalizes dufs 0.47.0 missing PathItem permissions from parent IndexPayload and preserves 0.48+ overrides", () => {
+    const payload: IndexPayload = {
+      href: "/",
+      kind: "Index",
+      uri_prefix: "/",
+      allow_upload: true,
+      allow_delete: false,
+      dir_exists: true,
+      auth: false,
+      user: null,
+      paths: [
+        {
+          path_type: "File",
+          name: "legacy-047.log",
+          mtime: 1000,
+          size: 42,
+        },
+        {
+          path_type: "Dir",
+          name: "locked-sub",
+          mtime: 2000,
+          size: 3,
+          allow_upload: false,
+          allow_delete: false,
+          readonly_descendant: true,
+        },
+      ],
+    };
+
+    const boot = parseInitialPayload(encodeBase64Utf8(JSON.stringify(payload)));
+    if (boot.mode !== "index") throw new Error("expected index boot");
+    expect(boot.directory.paths[0]).toEqual({
+      path_type: "File",
+      name: "legacy-047.log",
+      mtime: 1000,
+      size: 42,
+      etag: null,
+      allow_upload: true,
+      allow_delete: false,
+      readonly_descendant: false,
+    });
+    expect(boot.directory.paths[1]).toEqual({
+      path_type: "Dir",
+      name: "locked-sub",
+      mtime: 2000,
+      size: 3,
+      etag: null,
+      allow_upload: false,
+      allow_delete: false,
+      readonly_descendant: true,
+    });
+  });
+
+  test("resolves parentHref and targetName for Edit and View deep-link payloads", () => {
+    const editPayload: IndexPayload = {
+      href: "/runs/2026/config.yaml",
+      kind: "Edit",
+      uri_prefix: "/files/",
+      allow_upload: true,
+      allow_delete: true,
+      auth: false,
+      user: null,
+      editable: true,
+    };
+    const editBoot = parseInitialPayload(encodeBase64Utf8(JSON.stringify(editPayload)));
+    expect(editBoot.mode).toBe("entry");
+    if (editBoot.mode !== "entry") throw new Error("expected entry boot");
+    expect(editBoot.openAction).toBe("edit");
+    expect(editBoot.parentHref).toBe("/runs/2026");
+    expect(editBoot.targetName).toBe("config.yaml");
+
+    const viewPayload: IndexPayload = {
+      href: "/readme.md",
+      kind: "View",
+      uri_prefix: "/",
+      allow_upload: false,
+      allow_delete: false,
+      auth: false,
+      user: null,
+      editable: false,
+    };
+    const viewBoot = parseInitialPayload(encodeBase64Utf8(JSON.stringify(viewPayload)));
+    if (viewBoot.mode !== "entry") throw new Error("expected entry boot");
+    expect(viewBoot.openAction).toBe("quick-look");
+    expect(viewBoot.parentHref).toBe("/");
+    expect(viewBoot.targetName).toBe("readme.md");
+  });
+
+  test("builds uri_prefix-aware URLs and decodes browser pathname back to dirHref", () => {
+    expect(buildDirUrl("/sub/", "/")).toBe("/sub/");
+    expect(buildDirUrl("/sub/", "/runs/2026 #1")).toBe("/sub/runs/2026%20%231/");
+    expect(buildDirJsonUrl("/sub/", "/runs/basalt")).toBe("/sub/runs/basalt/?json");
+    expect(buildEntryUrl("/sub/", "/runs", "sub/a b.log", false)).toBe("/sub/runs/sub/a%20b.log");
+    expect(buildEntryUrl("/", "/", "checkpoints", true)).toBe("/checkpoints/");
+    expect(browserPathToDirHref("/sub/", "/sub/runs/2026%20%231/")).toBe("/runs/2026 #1");
+    expect(browserPathToDirHref("/sub/", "/sub")).toBe("/");
+  });
+
+  test("maps x-dufs-error-code headers to typed DufsApiError on non-2xx responses", async () => {
+    const transport: DufsTransport = {
+      async request() {
+        return new Response("Destination is read-only", {
+          status: 403,
+          headers: { "x-dufs-error-code": "readonly-descendant" },
+        });
+      },
+    };
+    const client = new DufsClient({ uriPrefix: "/sub/", transport });
+    await expect(client.deleteEntry("/runs/protected")).rejects.toMatchObject({
+      name: "DufsApiError",
+      status: 403,
+      code: "readonly-descendant",
+    });
+    try {
+      await client.deleteEntry("/runs/protected");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DufsApiError);
+    }
+  });
+});
+
+import {
+  WorkbenchStore,
+  applyMarqueeSelection,
+  moveSelectionFocus,
+  selectRangeInList,
+  sortAndFilterEntries,
+} from "../../src/state/workbenchStore";
+
+describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
+  test("groups folders above files and sorts alphanumerically by Name, Size, or Modified", () => {
+    const entries = [
+      { path_type: "File" as const, name: "step10.log", mtime: 300, size: 100, etag: null, allow_upload: true, allow_delete: true, readonly_descendant: false },
+      { path_type: "Dir" as const, name: "zeta", mtime: 100, size: 5, etag: null, allow_upload: true, allow_delete: true, readonly_descendant: false },
+      { path_type: "File" as const, name: "step2.log", mtime: 500, size: 5000, etag: null, allow_upload: true, allow_delete: true, readonly_descendant: false },
+      { path_type: "SymlinkDir" as const, name: "alpha-link", mtime: 400, size: 2, etag: null, allow_upload: true, allow_delete: true, readonly_descendant: false },
+    ];
+
+    const byNameAsc = sortAndFilterEntries(entries, "name", true, "");
+    expect(byNameAsc.map((e) => e.name)).toEqual(["alpha-link", "zeta", "step2.log", "step10.log"]);
+
+    const bySizeDesc = sortAndFilterEntries(entries, "size", false, "");
+    expect(bySizeDesc.map((e) => e.name)).toEqual(["zeta", "alpha-link", "step2.log", "step10.log"]);
+
+    const filtered = sortAndFilterEntries(entries, "name", true, "STEP");
+    expect(filtered.map((e) => e.name)).toEqual(["step2.log", "step10.log"]);
+  });
+
+  test("handles Shift range, keyboard stepping, and Marquee selection", () => {
+    const names = ["a", "b", "c", "d", "e"];
+    let sel = moveSelectionFocus(names, { selectedNames: new Set(), focusedName: null, anchorName: null }, 1, false);
+    expect([...sel.selectedNames]).toEqual(["a"]);
+
+    sel = selectRangeInList(names, sel, "d", false);
+    expect([...sel.selectedNames]).toEqual(["a", "b", "c", "d"]);
+    expect(sel.focusedName).toBe("d");
+
+    sel = moveSelectionFocus(names, sel, 1, true);
+    expect([...sel.selectedNames]).toEqual(["a", "b", "c", "d", "e"]);
+
+    const marqueeSel = applyMarqueeSelection(["c", "e"], false, sel.selectedNames);
+    expect([...marqueeSel.selectedNames]).toEqual(["c", "e"]);
+  });
+
+  test("hydrates initial IndexData with zero fetches, navigates via ?json, and expands Sidebar tree lazily without changing current Directory", async () => {
+    const requests: string[] = [];
+    const transport: DufsTransport = {
+      async request(url) {
+        requests.push(url);
+        if (url === "/sub/runs/?json") {
+          return new Response(
+            JSON.stringify({
+              href: "/runs",
+              kind: "Index",
+              uri_prefix: "/sub/",
+              allow_upload: true,
+              allow_delete: true,
+              allow_search: true,
+              allow_archive: true,
+              dir_exists: true,
+              auth: false,
+              user: null,
+              paths: [
+                { path_type: "Dir", name: "2026-12-09", mtime: 1000, size: 2 },
+                { path_type: "File", name: "summary.md", mtime: 1000, size: 120 },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "/sub/datasets/?json") {
+          return new Response(
+            JSON.stringify({
+              href: "/datasets",
+              kind: "Index",
+              uri_prefix: "/sub/",
+              allow_upload: false,
+              allow_delete: false,
+              dir_exists: true,
+              auth: false,
+              user: null,
+              paths: [
+                { path_type: "Dir", name: "shards", mtime: 1000, size: 10 },
+                { path_type: "File", name: "manifest.json", mtime: 1000, size: 50 },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    };
+
+    const initialB64 = encodeBase64Utf8(
+      JSON.stringify({
+        href: "/",
+        kind: "Index",
+        uri_prefix: "/sub/",
+        allow_upload: true,
+        allow_delete: false,
+        allow_search: true,
+        allow_archive: true,
+        dir_exists: true,
+        auth: false,
+        user: null,
+        paths: [
+          { path_type: "Dir", name: "runs", mtime: 1000, size: 2 },
+          { path_type: "Dir", name: "datasets", mtime: 1000, size: 2 },
+        ],
+      }),
+    );
+
+    const pushedUrls: string[] = [];
+    const store = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/sub/", transport }),
+      pushHistory: (url) => pushedUrls.push(url),
+    });
+
+    await store.hydrateFromBase64(initialB64);
+    expect(requests).toEqual([]); // zero extra fetch on initial Index hydration
+    expect(store.getState().directory.href).toBe("/");
+
+    // Lazy sidebar expand of /datasets does NOT navigate current Directory
+    await store.toggleTreeExpand("/datasets");
+    expect(requests).toEqual(["/sub/datasets/?json"]);
+    expect(store.getState().directory.href).toBe("/");
+    expect(store.getState().treeChildren["/datasets"]?.map((e) => e.name)).toEqual(["shards"]);
+
+    // Navigate to /runs updates Directory and pushes history
+    await store.navigateTo("/runs");
+    expect(requests).toEqual(["/sub/datasets/?json", "/sub/runs/?json"]);
+    expect(store.getState().directory.href).toBe("/runs");
+    expect(pushedUrls).toEqual(["/sub/runs/"]);
+  });
+});
+
+import { computeVirtualGridRange, computeVirtualRowRange } from "../../src/lib/useVirtualRows";
+import { rewriteDistHtml } from "../../scripts/postbuild";
+
+describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", () => {
+  test("computes bounded visible slice for 10,000 Details rows and Icons grid rows", () => {
+    const rowWin = computeVirtualRowRange({
+      totalItems: 10_000,
+      rowHeight: 32,
+      scrollTop: 16_000, // row 500
+      viewportHeight: 640, // 20 rows visible
+      overscan: 4,
+    });
+    expect(rowWin.totalHeight).toBe(320_000);
+    expect(rowWin.startIndex).toBe(496);
+    expect(rowWin.endIndex).toBe(524);
+    expect(rowWin.endIndex - rowWin.startIndex).toBe(28);
+
+    const gridWin = computeVirtualGridRange({
+      totalItems: 10_000,
+      columns: 4,
+      rowStride: 158,
+      paddingTop: 16,
+      scrollTop: 1600,
+      viewportHeight: 640,
+      overscanRows: 2,
+    });
+    expect(gridWin.totalRows).toBe(2500);
+    expect(gridWin.startIndex).toBeGreaterThanOrEqual(0);
+    expect(gridWin.endIndex - gridWin.startIndex).toBeLessThan(40);
+  });
+
+  test("postbuild rewrites asset URLs to __ASSETS_PREFIX__ and enforces placeholders", () => {
+    const sample = `<!doctype html><html><head><script type="module" crossorigin src="./assets/index-abc123.js"></script><link rel="stylesheet" crossorigin href="/assets/index-def456.css"></head><body><template id="index-data">__INDEX_DATA__</template></body></html>`;
+    const out = rewriteDistHtml(sample);
+    expect(out).toContain('src="__ASSETS_PREFIX__assets/index-abc123.js"');
+    expect(out).toContain('href="__ASSETS_PREFIX__assets/index-def456.css"');
+    expect(out).not.toContain("crossorigin");
+    expect(out).toContain('<template id="index-data">__INDEX_DATA__</template>');
+
+    expect(() => rewriteDistHtml("<html><body>no template</body></html>")).toThrow();
+  });
+});

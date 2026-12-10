@@ -1,0 +1,404 @@
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import { isDirEntry, joinDirAndName, type Entry } from "../api/dufsClient";
+import { formatEntryKind, formatEntrySize, formatTimestamp, isImageFile } from "../lib/format";
+import { computeVirtualGridRange, computeVirtualRowRange, useScrollContainerMetrics } from "../lib/useVirtualRows";
+import { useWorkbenchState, type SortKey, type WorkbenchStore } from "../state/workbenchStore";
+import { EntryIcon } from "./EntryIcon";
+
+const DETAILS_ROW_HEIGHT = 32;
+const DETAILS_HEADER_HEIGHT = 30;
+const ICONS_TILE_HEIGHT = 146;
+const ICONS_GAP = 12;
+const ICONS_ROW_STRIDE = ICONS_TILE_HEIGHT + ICONS_GAP;
+const ICONS_PADDING = 16;
+const THUMB_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+
+function LazyThumb({ entry, url }: { entry: Entry; url: string }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+  const [failed, setFailed] = useState(false);
+
+  const eligible = isImageFile(entry) && entry.size <= THUMB_MAX_BYTES;
+
+  useEffect(() => {
+    if (!eligible || visible || !hostRef.current) return;
+    const observer = new IntersectionObserver(
+      (items) => {
+        if (items.some((i) => i.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "120px" },
+    );
+    observer.observe(hostRef.current);
+    return () => observer.disconnect();
+  }, [eligible, visible]);
+
+  return (
+    <div ref={hostRef} className="wb-icons-stage">
+      {eligible && visible && !failed ? (
+        <img
+          src={url}
+          alt={entry.name}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+        />
+      ) : (
+        <EntryIcon entry={entry} size={30} />
+      )}
+    </div>
+  );
+}
+
+interface DirectoryPaneProps {
+  store: WorkbenchStore;
+  scrollRef: React.RefObject<HTMLDivElement | null>;
+  onOpenEntry?: (entry: Entry) => void;
+}
+
+export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPaneProps) {
+  const state = useWorkbenchState(store);
+  const metrics = useScrollContainerMetrics(scrollRef);
+  const visibleEntries = store.getVisibleEntries();
+
+  const [marquee, setMarquee] = useState<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+    additive: boolean;
+  } | null>(null);
+
+  const handleOpen = (entry: Entry) => {
+    if (isDirEntry(entry)) {
+      const target = joinDirAndName(state.directory.href, entry.name);
+      void store.navigateTo(target);
+    } else {
+      onOpenEntry?.(entry);
+    }
+  };
+
+  const handleEntryClick = (e: React.MouseEvent, entry: Entry) => {
+    if (e.button === 1) return; // allow middle-click native tab on <a>
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      store.toggleSelect(entry.name);
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      store.selectRange(entry.name, false);
+      return;
+    }
+    e.preventDefault();
+    store.selectSingle(entry.name);
+  };
+
+  const handleAnchorClick = (e: React.MouseEvent) => {
+    // Allow Ctrl+Click or Middle-click on an <a href> to open native browser tab
+    if (e.button === 1 || e.ctrlKey || e.metaKey) {
+      e.stopPropagation();
+      return;
+    }
+    e.preventDefault();
+  };
+
+  const cols = Math.max(1, Math.floor((metrics.width - ICONS_PADDING * 2 + ICONS_GAP) / (164 + ICONS_GAP)));
+
+  const startMarquee = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement;
+    if (targetEl.closest("[data-entry-name]") || targetEl.closest(".wb-details-header") || targetEl.closest("button")) {
+      return;
+    }
+    const container = scrollRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const startX = e.clientX - rect.left + container.scrollLeft;
+    const startY = e.clientY - rect.top + container.scrollTop;
+    const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+    if (!additive) {
+      store.clearSelection();
+    }
+    setMarquee({ active: false, startX, startY, curX: startX, curY: startY, additive });
+  };
+
+  useEffect(() => {
+    if (!marquee) return;
+    const container = scrollRef.current;
+    if (!container) return;
+
+    const onMove = (ev: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      const curX = ev.clientX - rect.left + container.scrollLeft;
+      const curY = ev.clientY - rect.top + container.scrollTop;
+      const dx = Math.abs(curX - marquee.startX);
+      const dy = Math.abs(curY - marquee.startY);
+      const active = marquee.active || dx > 4 || dy > 4;
+
+      if (active) {
+        const boxLeft = Math.min(marquee.startX, curX);
+        const boxRight = Math.max(marquee.startX, curX);
+        const boxTop = Math.min(marquee.startY, curY);
+        const boxBottom = Math.max(marquee.startY, curY);
+
+        const hits: string[] = [];
+        if (state.viewMode === "details") {
+          for (let i = 0; i < visibleEntries.length; i++) {
+            const rowTop = DETAILS_HEADER_HEIGHT + i * DETAILS_ROW_HEIGHT;
+            const rowBottom = rowTop + DETAILS_ROW_HEIGHT;
+            if (rowBottom >= boxTop && rowTop <= boxBottom) {
+              hits.push(visibleEntries[i].name);
+            }
+          }
+        } else {
+          const tileWidth = (Math.max(200, container.clientWidth) - ICONS_PADDING * 2 - ICONS_GAP * (cols - 1)) / cols;
+          for (let i = 0; i < visibleEntries.length; i++) {
+            const row = Math.floor(i / cols);
+            const col = i % cols;
+            const tileLeft = ICONS_PADDING + col * (tileWidth + ICONS_GAP);
+            const tileRight = tileLeft + tileWidth;
+            const tileTop = ICONS_PADDING + row * ICONS_ROW_STRIDE;
+            const tileBottom = tileTop + ICONS_TILE_HEIGHT;
+            if (tileRight >= boxLeft && tileLeft <= boxRight && tileBottom >= boxTop && tileTop <= boxBottom) {
+              hits.push(visibleEntries[i].name);
+            }
+          }
+        }
+        store.applyMarquee(hits, marquee.additive);
+      }
+
+      setMarquee((prev) => (prev ? { ...prev, active, curX, curY } : null));
+    };
+
+    const onUp = () => {
+      setMarquee(null);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [marquee, cols, scrollRef, state.viewMode, store, visibleEntries]);
+
+  const rowWindow = computeVirtualRowRange({
+    totalItems: visibleEntries.length,
+    rowHeight: DETAILS_ROW_HEIGHT,
+    scrollTop: Math.max(0, metrics.scrollTop - DETAILS_HEADER_HEIGHT),
+    viewportHeight: metrics.height - DETAILS_HEADER_HEIGHT,
+    overscan: 6,
+  });
+
+  const gridWindow = computeVirtualGridRange({
+    totalItems: visibleEntries.length,
+    columns: cols,
+    rowStride: ICONS_ROW_STRIDE,
+    paddingTop: ICONS_PADDING,
+    scrollTop: metrics.scrollTop,
+    viewportHeight: metrics.height,
+    overscanRows: 2,
+  });
+
+  const renderSortIcon = (key: SortKey) => {
+    if (state.sortKey !== key) return null;
+    return state.sortAsc ? <ArrowUp size={11} /> : <ArrowDown size={11} />;
+  };
+
+  return (
+    <main className="wb-pane" data-testid="directory-pane">
+      {state.errorBanner && (
+        <div className="wb-banner wb-banner-error" role="alert" data-testid="error-banner">
+          <span>{state.errorBanner}</span>
+          <button
+            type="button"
+            className="wb-btn"
+            style={{ height: 22 }}
+            onClick={() => store.setErrorBanner(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {!state.directory.dir_exists && (
+        <div className="wb-banner wb-banner-info" data-testid="dir-not-exists-banner">
+          <span>
+            This directory does not exist on disk yet.
+            {state.directory.allow_upload
+              ? " Drop or upload files here to create it automatically."
+              : " Uploads are disabled."}
+          </span>
+        </div>
+      )}
+
+      <div
+        ref={scrollRef}
+        className="wb-scroll-area"
+        data-testid="directory-scroll"
+        onMouseDown={startMarquee}
+      >
+        {state.viewMode === "details" ? (
+          <>
+            <div className="wb-details-header">
+              <div>
+                <button type="button" className="wb-sort-btn" data-sort-col="name" onClick={() => store.setSort("name")}>
+                  Name {renderSortIcon("name")}
+                </button>
+              </div>
+              <div>Kind</div>
+              <div style={{ textAlign: "right" }}>
+                <button type="button" className="wb-sort-btn" data-sort-col="size" onClick={() => store.setSort("size")}>
+                  Size {renderSortIcon("size")}
+                </button>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <button type="button" className="wb-sort-btn" data-sort-col="mtime" onClick={() => store.setSort("mtime")}>
+                  Modified {renderSortIcon("mtime")}
+                </button>
+              </div>
+            </div>
+
+            {visibleEntries.length === 0 ? (
+              <div
+                data-testid="empty-directory"
+                style={{ padding: "48px 16px", textAlign: "center", color: "var(--ink-secondary)" }}
+              >
+                {state.filter ? "No entries match your filter." : "This directory is empty."}
+              </div>
+            ) : (
+              <div style={{ position: "relative", height: rowWindow.totalHeight }}>
+                {visibleEntries.slice(rowWindow.startIndex, rowWindow.endIndex).map((entry, idx) => {
+                  const realIndex = rowWindow.startIndex + idx;
+                  const isDir = isDirEntry(entry);
+                  const entryUrl = store.client.entryUrl(state.directory.href, entry.name, isDir);
+                  const selected = state.selection.selectedNames.has(entry.name);
+                  const focused = state.selection.focusedName === entry.name;
+
+                  return (
+                    <div
+                      key={entry.name}
+                      className="wb-entry-row"
+                      data-entry-name={entry.name}
+                      data-entry-dir={isDir ? "true" : "false"}
+                      data-selected={selected}
+                      data-focused={focused}
+                      style={{ top: realIndex * DETAILS_ROW_HEIGHT }}
+                      onClick={(e) => handleEntryClick(e, entry)}
+                      onDoubleClick={() => handleOpen(entry)}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, paddingRight: 10 }}>
+                        <EntryIcon entry={entry} size={15} />
+                        <a
+                          href={entryUrl}
+                          className="wb-entry-link"
+                          onClick={handleAnchorClick}
+                          draggable={false}
+                        >
+                          {entry.name}
+                        </a>
+                        {(entry.path_type === "SymlinkDir" || entry.path_type === "SymlinkFile") && (
+                          <span className="wb-badge" style={{ color: "var(--accent-purple)" }}>
+                            symlink
+                          </span>
+                        )}
+                        {entry.readonly_descendant && (
+                          <span className="wb-badge" style={{ color: "var(--accent-amber)" }}>
+                            protected
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12, color: "var(--ink-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {formatEntryKind(entry)}
+                      </div>
+                      <div className="mono tabular" style={{ textAlign: "right", fontSize: 11.5, color: "var(--ink-secondary)" }}>
+                        {formatEntrySize(entry)}
+                      </div>
+                      <div className="mono tabular" style={{ textAlign: "right", fontSize: 11.5, color: "var(--ink-secondary)" }}>
+                        {formatTimestamp(entry.mtime)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : visibleEntries.length === 0 ? (
+          <div
+            data-testid="empty-directory"
+            style={{ padding: "48px 16px", textAlign: "center", color: "var(--ink-secondary)" }}
+          >
+            {state.filter ? "No entries match your filter." : "This directory is empty."}
+          </div>
+        ) : (
+          <div style={{ padding: ICONS_PADDING }}>
+            <div style={{ position: "relative", height: gridWindow.totalHeight }}>
+              <div
+                style={{
+                  position: "absolute",
+                  top: gridWindow.offsetTop,
+                  left: 0,
+                  right: 0,
+                  display: "grid",
+                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                  gap: ICONS_GAP,
+                }}
+              >
+                {visibleEntries.slice(gridWindow.startIndex, gridWindow.endIndex).map((entry) => {
+                  const isDir = isDirEntry(entry);
+                  const entryUrl = store.client.entryUrl(state.directory.href, entry.name, isDir);
+                  const selected = state.selection.selectedNames.has(entry.name);
+                  const focused = state.selection.focusedName === entry.name;
+                  return (
+                    <div
+                      key={entry.name}
+                      className="wb-icons-tile"
+                      data-entry-name={entry.name}
+                      data-entry-dir={isDir ? "true" : "false"}
+                      data-selected={selected}
+                      data-focused={focused}
+                      onClick={(e) => handleEntryClick(e, entry)}
+                      onDoubleClick={() => handleOpen(entry)}
+                    >
+                      <LazyThumb entry={entry} url={entryUrl} />
+                      <a
+                        href={entryUrl}
+                        className="wb-entry-link"
+                        onClick={handleAnchorClick}
+                        style={{ fontSize: 12.5, fontWeight: 500 }}
+                        title={entry.name}
+                      >
+                        {entry.name}
+                      </a>
+                      <div className="mono tabular" style={{ fontSize: 11, color: "var(--ink-secondary)" }}>
+                        {formatEntrySize(entry)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {marquee?.active && (
+          <div
+            className="wb-marquee"
+            data-testid="marquee-box"
+            style={{
+              left: Math.min(marquee.startX, marquee.curX),
+              top: Math.min(marquee.startY, marquee.curY),
+              width: Math.abs(marquee.curX - marquee.startX),
+              height: Math.abs(marquee.curY - marquee.startY),
+            }}
+          />
+        )}
+      </div>
+    </main>
+  );
+}

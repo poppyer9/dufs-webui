@@ -1,0 +1,56 @@
+import { isDirEntry, type Entry } from "../api/dufsClient";
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB", "PB"];
+  let value = bytes / 1024;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  const fixed = value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
+  return `${fixed} ${units[idx]}`;
+}
+
+export function formatEntrySize(entry: Pick<Entry, "path_type" | "size">): string {
+  if (isDirEntry(entry)) {
+    if (entry.size >= 1000) return "1000+ items";
+    return entry.size === 1 ? "1 item" : `${entry.size} items`;
+  }
+  return formatBytes(entry.size);
+}
+
+export function formatTimestamp(epochMs: number): string {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) return "—";
+  const d = new Date(epochMs);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+}
+
+export function getExtension(name: string): string {
+  const base = name.split("/").pop() ?? name;
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0 || dot === base.length - 1) return "";
+  return base.slice(dot + 1).toLowerCase();
+}
+
+export function formatEntryKind(entry: Pick<Entry, "path_type" | "name">): string {
+  if (entry.path_type === "Dir") return "Folder";
+  if (entry.path_type === "SymlinkDir") return "Symlink Folder";
+  const ext = getExtension(entry.name);
+  if (entry.path_type === "SymlinkFile") return ext ? `${ext} link` : "Symlink";
+  return ext || "file";
+}
+
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"]);
+
+export function isImageFile(entry: Pick<Entry, "path_type" | "name">): boolean {
+  if (isDirEntry(entry)) return false;
+  return IMAGE_EXTS.has(getExtension(entry.name));
+}

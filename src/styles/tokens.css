@@ -1,0 +1,88 @@
+/* DESIGN.md §3 & §4 — Dark & Light color tokens + Linux FreeType weight-400 typography */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0f1216;
+  --bg-surface: #15191f;
+  --bg-elevated: #1c2129;
+  --bg-sunken: #0b0d10;
+  --bg-hover: rgba(255, 255, 255, 0.045);
+  --bg-selected: rgba(47, 129, 247, 0.16);
+  --bg-selected-strong: rgba(47, 129, 247, 0.24);
+  --border-hairline: #272d37;
+  --border-subtle: #1f242d;
+  --border-focus: #388bfd;
+  --ink-primary: #e6edf3;
+  --ink-secondary: #9198a1;
+  --ink-muted: #656d76;
+  --accent-blue: #4493f8;
+  --accent-folder: #58a6ff;
+  --accent-green: #3fb950;
+  --accent-amber: #d29922;
+  --accent-purple: #a371f7;
+  --accent-danger: #f85149;
+  --shadow-modal: 0 20px 48px rgba(0, 0, 0, 0.6);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f4f6f8;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8f9fb;
+  --bg-sunken: #eef1f4;
+  --bg-hover: rgba(31, 35, 40, 0.045);
+  --bg-selected: rgba(9, 105, 218, 0.1);
+  --bg-selected-strong: rgba(9, 105, 218, 0.16);
+  --border-hairline: #d0d7de;
+  --border-subtle: #e4e8ec;
+  --border-focus: #0969da;
+  --ink-primary: #1f2328;
+  --ink-secondary: #59636e;
+  --ink-muted: #818b98;
+  --accent-blue: #0969da;
+  --accent-folder: #0969da;
+  --accent-green: #1a7f37;
+  --accent-amber: #9a6700;
+  --accent-purple: #8250df;
+  --accent-danger: #cf222e;
+  --shadow-modal: 0 18px 42px rgba(31, 35, 40, 0.22);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  /* Strictly 400 regular weight without -webkit-font-smoothing: antialiased for crisp Linux FreeType + CJK */
+  font-family: "Open Sans", "IBM Plex Sans", "Noto Sans", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+code,
+pre,
+textarea.wb-editor,
+.mono {
+  font-family: "JetBrains Mono", "IBM Plex Mono", "Fira Code", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
