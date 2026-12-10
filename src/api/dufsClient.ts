@@ -144,6 +144,7 @@ export interface PreviewSliceRequest {
 export interface PreviewSliceResponse {
   text: string;
   bytes: Uint8Array;
+  charset: string;
   status: number;
   contentRange: string | null;
   totalSize: number | null;
@@ -320,7 +321,10 @@ export function parseInitialPayload(base64Payload: string): InitialBootState {
   const { parentHref, name } = splitParentAndName(entryHref);
   return {
     mode: "entry",
-    openAction: payload.kind === "Edit" && Boolean(payload.editable) && Boolean(payload.allow_upload) ? "edit" : "quick-look",
+    openAction:
+      payload.kind === "Edit" && Boolean(payload.editable) && Boolean(payload.allow_upload) && Boolean(payload.allow_delete)
+        ? "edit"
+        : "quick-look",
     entryHref,
     parentHref,
     targetName: name,
@@ -343,7 +347,7 @@ function detectUtf16Bom(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
   return null;
 }
 
-function decodeBytesWithFallback(bytes: Uint8Array, charset = "utf-8"): string {
+export function decodeBytesWithFallback(bytes: Uint8Array, charset = "utf-8"): string {
   const bomCharset = detectUtf16Bom(bytes);
   const targetCharset = charset === "utf-8" && bomCharset ? bomCharset : charset;
   try {
@@ -482,6 +486,7 @@ export class DufsClient {
     return {
       text: isBinary ? "" : decodeBytesWithFallback(buf, charset),
       bytes: buf,
+      charset,
       status: res.status,
       contentRange,
       totalSize: parsedRange?.total ?? req.totalSize ?? (res.status === 200 ? buf.length : null),

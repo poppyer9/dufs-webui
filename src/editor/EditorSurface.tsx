@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Save, X } from "lucide-react";
+import { countTextLines } from "../lib/format";
 import { applyIndentEdit } from "./editorUtils";
 
 export interface EditorSurfaceProps {
@@ -26,14 +27,7 @@ export function EditorSurface({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
 
-  const lineCount = useMemo(() => {
-    if (!value) return 1;
-    let count = 1;
-    for (let i = 0; i < value.length; i++) {
-      if (value.charCodeAt(i) === 10) count++;
-    }
-    return count;
-  }, [value]);
+  const lineCount = useMemo(() => countTextLines(value), [value]);
 
   const syncScroll = () => {
     if (textareaRef.current && gutterRef.current) {
@@ -57,7 +51,8 @@ export function EditorSurface({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
-      if (!readOnly && !saving) onSave();
+      e.stopPropagation();
+      if (!readOnly && !saving && dirty) onSave();
       return;
     }
     if (e.key === "Escape") {
@@ -107,7 +102,7 @@ export function EditorSurface({
             title="Save changes (Ctrl+S)"
           >
             <Save size={13} />
-            <span>{saving ? "Saving…" : "Save (Ctrl+S)"}</span>
+            <span>{saving ? "Saving…" : "Save changes (Ctrl+S)"}</span>
           </button>
           <button
             type="button"

@@ -23,7 +23,7 @@ import { DirectoryPane } from "./components/DirectoryPane";
 import { InspectorSlot } from "./components/InspectorSlot";
 import { LocationBar } from "./components/LocationBar";
 import { Sidebar } from "./components/Sidebar";
-import { classifyEntryPreview, isEditableCandidate } from "./preview/fileClassify";
+import { isEditableCandidate } from "./preview/fileClassify";
 import { PreviewEngine } from "./preview/PreviewEngine";
 import { QuickLookModal } from "./preview/QuickLookModal";
 import { useWorkbenchState, type WorkbenchStore } from "./state/workbenchStore";
@@ -46,6 +46,7 @@ export function App({ store }: { store: WorkbenchStore }) {
   const filterRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const quickLookOpenRef = useRef(false);
+  const editorDirtyRef = useRef(false);
   quickLookOpenRef.current = quickLook.open;
 
   // Hydrate direct ?view or ?edit deep-link boots once parent directory loads
@@ -53,17 +54,22 @@ export function App({ store }: { store: WorkbenchStore }) {
     const pending = state.pendingEntryOpen;
     if (!pending || state.loading) return;
     const match = state.directory.paths.find((item) => item.name === pending.targetName);
+    store.setPendingEntryOpen(null);
     if (!match) return;
     setQuickLook({
       open: true,
       activeName: match.name,
       editing: pending.action === "edit",
     });
-    store.setPendingEntryOpen(null);
   }, [state.pendingEntryOpen, state.loading, state.directory.paths, store]);
 
   useEffect(() => {
     const onPopState = () => {
+      if (editorDirtyRef.current && !window.confirm("You have unsaved changes. Leave this page anyway?")) {
+        window.history.pushState({ dirHref: store.getState().directory.href }, "", store.client.dirUrl(store.getState().directory.href));
+        return;
+      }
+      setQuickLook({ open: false, activeName: null, editing: false });
       void store.handlePopState(window.location.pathname);
     };
     window.addEventListener("popstate", onPopState);
@@ -156,10 +162,9 @@ export function App({ store }: { store: WorkbenchStore }) {
       if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (quickLookOpenRef.current) return;
         const cur = store.getState();
-        const visible = store.getVisibleEntries();
         const targetName =
           cur.selection.focusedName ??
-          (cur.selection.selectedNames.size > 0 ? [...cur.selection.selectedNames][0] : visible[0]?.name ?? null);
+          (cur.selection.selectedNames.size > 0 ? [...cur.selection.selectedNames][0] : null);
         if (targetName) {
           e.preventDefault();
           openQuickLookOn(targetName, false);
@@ -174,7 +179,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           (cur.selection.selectedNames.size === 1 ? [...cur.selection.selectedNames][0] : null);
         if (!targetName) return;
         const targetEntry = store.getVisibleEntries().find((item) => item.name === targetName);
-        if (targetEntry && isEditableCandidate(targetEntry, classifyEntryPreview(targetEntry) === "unknown")) {
+        if (targetEntry && isEditableCandidate(targetEntry, false)) {
           e.preventDefault();
           openQuickLookOn(targetEntry.name, true);
         }
@@ -422,11 +427,14 @@ export function App({ store }: { store: WorkbenchStore }) {
       {quickLook.open && quickLook.activeName && (
         <QuickLookModal
           store={store}
-          engine={previewEngine}
+          inspectorEngine={previewEngine}
           activeName={quickLook.activeName}
           editing={quickLook.editing}
           onChangeActiveName={(name) => setQuickLook((prev) => ({ ...prev, activeName: name }))}
           onSetEditing={(editing) => setQuickLook((prev) => ({ ...prev, editing }))}
+          onDirtyChange={(dirty) => {
+            editorDirtyRef.current = dirty;
+          }}
           onClose={() => setQuickLook({ open: false, activeName: null, editing: false })}
         />
       )}

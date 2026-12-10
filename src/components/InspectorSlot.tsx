@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Download, FileText, Folder, Maximize2 } from "lucide-react";
 import { isDirEntry, joinDirAndName, type Entry } from "../api/dufsClient";
 import { startHorizontalResize } from "../lib/dragResize";
-import { formatBytes } from "../lib/format";
+import { formatAccessLabel, formatBytes } from "../lib/format";
 import { InspectorBody } from "../preview/InspectorBody";
 import { SLICE_BYTES, type PreviewEngine } from "../preview/PreviewEngine";
 import { MarkdownPreview } from "../preview/StructuredViews";
@@ -127,13 +127,7 @@ export function InspectorSlot({ store, engine, onOpenQuickLook, onOpenEdit }: In
               <div className="wb-meta-key">Total size</div>
               <div className="wb-meta-val mono tabular">{formatBytes(totalBytes)}</div>
               <div className="wb-meta-key">Access</div>
-              <div className="wb-meta-val">
-                {state.directory.allow_upload && state.directory.allow_delete
-                  ? "read-write"
-                  : state.directory.allow_upload
-                    ? "append-only"
-                    : "read-only"}
-              </div>
+              <div className="wb-meta-val">{formatAccessLabel(state.directory)}</div>
             </div>
 
             {readmeContent !== null ? (

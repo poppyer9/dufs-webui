@@ -54,3 +54,18 @@ export function isImageFile(entry: Pick<Entry, "path_type" | "name">): boolean {
   if (isDirEntry(entry)) return false;
   return IMAGE_EXTS.has(getExtension(entry.name));
 }
+
+export function countTextLines(text: string): number {
+  if (!text) return 1;
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
+export function formatAccessLabel(perms: { allow_upload: boolean; allow_delete: boolean }): string {
+  if (perms.allow_upload && perms.allow_delete) return "read-write";
+  if (perms.allow_upload) return "append-only";
+  return "read-only";
+}

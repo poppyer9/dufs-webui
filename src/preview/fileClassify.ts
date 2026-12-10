@@ -205,7 +205,7 @@ export function isEditableCandidate(
 ): boolean {
   if (isDirEntry(entry)) return false;
   if (entry.size > EDITABLE_MAX_BYTES) return false;
-  if (!entry.allow_upload || (!entry.allow_delete && entry.size > 0)) return false;
+  if (!entry.allow_upload || !entry.allow_delete) return false;
   const cat = classifyEntryPreview(entry);
   if (cat === "image" || cat === "video" || cat === "audio" || cat === "pdf" || cat === "binary") {
     return false;

@@ -1,4 +1,4 @@
-import type { DufsClient, Entry } from "../api/dufsClient";
+import { decodeBytesWithFallback, type DufsClient, type Entry } from "../api/dufsClient";
 
 export const SLICE_BYTES = 65_536; // 64 KiB
 export const IMAGE_EAGER_MAX_BYTES = 10 * 1024 * 1024; // 10 MiB
@@ -8,6 +8,8 @@ export type SliceDisplayMode = "full" | "head" | "tail";
 export interface LoadedSlice {
   mode: SliceDisplayMode;
   text: string;
+  bytes: Uint8Array;
+  charset: string;
   start: number;
   end: number;
   totalSize: number;
@@ -16,10 +18,18 @@ export interface LoadedSlice {
   partialEnd: boolean;
 }
 
+function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
+  const merged = new Uint8Array(left.length + right.length);
+  merged.set(left, 0);
+  merged.set(right, left.length);
+  return merged;
+}
+
 export class PreviewEngine {
   private readonly client: DufsClient;
   private activeSliceAbort: AbortController | null = null;
   private hashCache = new Map<string, string>();
+  stickyLogTail = false;
 
   constructor(client: DufsClient) {
     this.client = client;
@@ -28,6 +38,30 @@ export class PreviewEngine {
   abortActive(): void {
     this.activeSliceAbort?.abort();
     this.activeSliceAbort = null;
+  }
+
+  private buildSlice(
+    bytes: Uint8Array,
+    charset: string,
+    start: number,
+    end: number,
+    totalSize: number,
+    isBinary: boolean,
+    anchorMode: "head" | "tail",
+  ): LoadedSlice {
+    const coversWhole = start === 0 && end >= totalSize - 1;
+    return {
+      mode: coversWhole ? "full" : anchorMode,
+      text: isBinary ? "" : decodeBytesWithFallback(bytes, charset),
+      bytes,
+      charset,
+      start,
+      end,
+      totalSize,
+      isBinary,
+      partialStart: start > 0,
+      partialEnd: end < totalSize - 1,
+    };
   }
 
   async loadInitialSlice(
@@ -43,6 +77,8 @@ export class PreviewEngine {
       return {
         mode: "full",
         text: "",
+        bytes: new Uint8Array(0),
+        charset: "utf-8",
         start: 0,
         end: 0,
         totalSize: 0,
@@ -61,17 +97,7 @@ export class PreviewEngine {
     });
 
     const totalSize = res.totalSize ?? entry.size;
-    const coversWhole = res.start === 0 && res.end >= totalSize - 1;
-    return {
-      mode: coversWhole ? "full" : effectiveMode,
-      text: res.text,
-      start: res.start,
-      end: res.end,
-      totalSize,
-      isBinary: res.isBinary,
-      partialStart: res.start > 0,
-      partialEnd: res.end < totalSize - 1,
-    };
+    return this.buildSlice(res.bytes, res.charset, res.start, res.end, totalSize, res.isBinary, effectiveMode);
   }
 
   async loadMore(
@@ -80,57 +106,37 @@ export class PreviewEngine {
     current: LoadedSlice,
   ): Promise<LoadedSlice> {
     if (current.mode === "full") return current;
+    const total = current.totalSize || entry.size;
+    const prepend = current.mode === "tail" && current.start > 0;
+    if (!prepend && current.end >= total - 1) return current;
+
     this.abortActive();
     const ac = new AbortController();
     this.activeSliceAbort = ac;
 
-    const total = current.totalSize || entry.size;
-
-    if (current.mode === "tail" && current.start > 0) {
-      const nextStart = Math.max(0, current.start - SLICE_BYTES);
-      const length = current.start - nextStart;
-      const res = await this.client.fetchPreviewSlice(entryPath, {
-        mode: "range",
-        start: nextStart,
-        length,
-        totalSize: total,
-        signal: ac.signal,
-      });
-      const mergedStart = res.start;
-      const coversWhole = mergedStart === 0 && current.end >= total - 1;
-      return {
-        mode: coversWhole ? "full" : "tail",
-        text: res.text + current.text,
-        start: mergedStart,
-        end: current.end,
-        totalSize: total,
-        isBinary: current.isBinary || res.isBinary,
-        partialStart: mergedStart > 0,
-        partialEnd: current.end < total - 1,
-      };
-    }
-
-    if (current.end >= total - 1) return current;
-    const nextStart = current.end + 1;
+    const rangeStart = prepend ? Math.max(0, current.start - SLICE_BYTES) : current.end + 1;
+    const rangeLength = prepend ? current.start - rangeStart : SLICE_BYTES;
     const res = await this.client.fetchPreviewSlice(entryPath, {
       mode: "range",
-      start: nextStart,
-      length: SLICE_BYTES,
+      start: rangeStart,
+      length: rangeLength,
       totalSize: total,
       signal: ac.signal,
     });
-    const mergedEnd = res.end;
-    const coversWhole = current.start === 0 && mergedEnd >= total - 1;
-    return {
-      mode: coversWhole ? "full" : current.mode,
-      text: current.text + res.text,
-      start: current.start,
-      end: mergedEnd,
-      totalSize: total,
-      isBinary: current.isBinary || res.isBinary,
-      partialStart: current.start > 0,
-      partialEnd: mergedEnd < total - 1,
-    };
+
+    const mergedBytes = prepend ? concatBytes(res.bytes, current.bytes) : concatBytes(current.bytes, res.bytes);
+    const mergedStart = prepend ? res.start : current.start;
+    const mergedEnd = prepend ? current.end : res.end;
+    const isBinary = current.isBinary || res.isBinary;
+    return this.buildSlice(
+      mergedBytes,
+      current.charset || res.charset,
+      mergedStart,
+      mergedEnd,
+      total,
+      isBinary,
+      current.mode,
+    );
   }
 
   async computeHash(entryPath: string, entry: Pick<Entry, "mtime" | "size">, signal?: AbortSignal): Promise<string> {

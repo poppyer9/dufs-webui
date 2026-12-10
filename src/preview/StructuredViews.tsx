@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
+import { countTextLines } from "../lib/format";
 import { parseCsvRows, parseJsonlRecords } from "./fileClassify";
 import { escapeHtml, highlightCodeHtml, renderSanitizedMarkdown } from "./lazyFormatters";
 
 export function CodeSliceView({
   text,
   language,
-  showLineNumbers = true,
   testId = "code-preview",
 }: {
   text: string;
   language?: string;
-  showLineNumbers?: boolean;
   testId?: string;
 }) {
   const [highlightedHtml, setHighlightedHtml] = useState<string>(() => escapeHtml(text));
@@ -26,24 +25,15 @@ export function CodeSliceView({
     };
   }, [text, language]);
 
-  const lineCount = useMemo(() => {
-    if (!text) return 1;
-    let count = 1;
-    for (let i = 0; i < text.length; i++) {
-      if (text.charCodeAt(i) === 10) count++;
-    }
-    return count;
-  }, [text]);
+  const lineCount = useMemo(() => countTextLines(text), [text]);
 
   return (
     <div className="wb-code-wrap" data-testid={testId}>
-      {showLineNumbers && (
-        <div className="wb-code-gutter mono tabular" aria-hidden="true">
-          {Array.from({ length: lineCount }, (_, idx) => (
-            <div key={idx}>{idx + 1}</div>
-          ))}
-        </div>
-      )}
+      <div className="wb-code-gutter mono tabular" aria-hidden="true">
+        {Array.from({ length: lineCount }, (_, idx) => (
+          <div key={idx}>{idx + 1}</div>
+        ))}
+      </div>
       <pre className="wb-code-pre mono">
         <code className="hljs" dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
       </pre>

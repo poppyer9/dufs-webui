@@ -57,7 +57,9 @@ describe("Slice 1: fileClassify, structured parsers, and editability rules", () 
     expect(isEditableCandidate(makeEntry({ name: "huge.txt", size: 4 * 1024 * 1024 + 1 }))).toBe(false);
     expect(isEditableCandidate(makeEntry({ name: "ro.txt", allow_upload: false, allow_delete: false }))).toBe(false);
     expect(isEditableCandidate(makeEntry({ name: "append-only.txt", size: 100, allow_upload: true, allow_delete: false }))).toBe(false);
-    expect(isEditableCandidate(makeEntry({ name: "empty-append.txt", size: 0, allow_upload: true, allow_delete: false }))).toBe(true);
+    expect(isEditableCandidate(makeEntry({ name: "empty-append.txt", size: 0, allow_upload: true, allow_delete: false }))).toBe(false);
+    expect(isEditableCandidate(makeEntry({ name: "mystery.dat", size: 100 }), false)).toBe(false);
+    expect(isEditableCandidate(makeEntry({ name: "mystery.dat", size: 100 }), true)).toBe(true);
     expect(isEditableCandidate(makeEntry({ name: "photo.png", size: 500 }))).toBe(false);
     expect(isEditableCandidate(makeEntry({ path_type: "Dir", name: "sub" }))).toBe(false);
   });
@@ -266,6 +268,37 @@ describe("Slice 3: PreviewEngine 64 KB Range slices, 0-byte guard, AbortControll
     expect(signals[1].aborted).toBe(true);
     expect((await p1).name).toBe("AbortError");
     expect((await p2).name).toBe("AbortError");
+  });
+
+  test("preserves multi-byte UTF-8 characters split across the 64 KiB Load More Range boundary", async () => {
+    const prefix = new Uint8Array(SLICE_BYTES - 2).fill(0x61); // 'a' * 65534
+    const emoji = new TextEncoder().encode("🚀ok"); // 4-byte UTF-8 split at byte 2!
+    const full = new Uint8Array(prefix.length + emoji.length);
+    full.set(prefix, 0);
+    full.set(emoji, prefix.length);
+
+    const transport: DufsTransport = {
+      async request(_url, init) {
+        const range = new Headers(init?.headers).get("Range") ?? "";
+        const m = /^bytes=(\d+)-(\d+)$/.exec(range);
+        const start = Number(m![1]);
+        const end = Math.min(full.length - 1, Number(m![2]));
+        return new Response(full.slice(start, end + 1), {
+          status: 206,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "content-range": `bytes ${start}-${end}/${full.length}`,
+          },
+        });
+      },
+    };
+
+    const engine = new PreviewEngine(new DufsClient({ transport }));
+    const entry = makeEntry({ name: "split.txt", size: full.length });
+    const head = await engine.loadInitialSlice("/split.txt", entry, "head");
+    const merged = await engine.loadMore("/split.txt", entry, head);
+    expect(merged.text.endsWith("🚀ok")).toBe(true);
+    expect(merged.text).not.toContain("\uFFFD");
   });
 });
 

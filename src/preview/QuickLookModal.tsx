@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import {
   formatDufsErrorMessage,
@@ -9,29 +9,32 @@ import {
 import { EntryIcon } from "../components/EntryIcon";
 import { EditorSurface } from "../editor/EditorSurface";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
-import { classifyEntryPreview, getHighlightLanguage, isEditableCandidate } from "./fileClassify";
+import { getHighlightLanguage, isEditableCandidate } from "./fileClassify";
 import { InspectorBody } from "./InspectorBody";
-import type { PreviewEngine } from "./PreviewEngine";
+import { PreviewEngine } from "./PreviewEngine";
 
 export interface QuickLookModalProps {
   store: WorkbenchStore;
-  engine: PreviewEngine;
+  inspectorEngine: PreviewEngine;
   activeName: string;
   editing: boolean;
   onChangeActiveName: (name: string) => void;
   onSetEditing: (editing: boolean) => void;
+  onDirtyChange: (dirty: boolean) => void;
   onClose: () => void;
 }
 
 export function QuickLookModal({
   store,
-  engine,
+  inspectorEngine,
   activeName,
   editing,
   onChangeActiveName,
   onSetEditing,
+  onDirtyChange,
   onClose,
 }: QuickLookModalProps) {
+  const quickLookEngine = useMemo(() => new PreviewEngine(store.client), [store]);
   const state = useWorkbenchState(store);
   const visibleEntries = store.getVisibleEntries();
   const isSubset = state.selection.selectedNames.size > 1;
@@ -55,6 +58,11 @@ export function QuickLookModal({
   const entryPath = entry ? joinDirAndName(state.directory.href, entry.name) : "";
   const editorReady = editing && loadedEditPath === entryPath;
   const dirty = editorReady && editorText !== savedText;
+
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   // Load full text when entering Editor mode
   useEffect(() => {
@@ -131,7 +139,8 @@ export function QuickLookModal({
         allow_delete: state.directory.allow_delete,
       });
       store.updateEntryMetadata(updated);
-      engine.invalidateHash(entryPath);
+      inspectorEngine.invalidateHash(entryPath);
+      quickLookEngine.invalidateHash(entryPath);
       setSavedText(editorText);
     } catch (err) {
       setEditorError(formatDufsErrorMessage(err));
@@ -163,8 +172,7 @@ export function QuickLookModal({
         return;
       }
       if (e.key.toLowerCase() === "e" && !e.ctrlKey && !e.metaKey && !e.altKey && entry) {
-        const cat = classifyEntryPreview(entry);
-        if (isEditableCandidate(entry, cat === "unknown")) {
+        if (isEditableCandidate(entry, false)) {
           e.preventDefault();
           e.stopPropagation();
           onSetEditing(true);
@@ -177,7 +185,7 @@ export function QuickLookModal({
 
   if (!entry) return null;
 
-  const readOnly = !isEditableCandidate(entry, classifyEntryPreview(entry) === "unknown");
+  const readOnly = !isEditableCandidate(entry, false);
 
   return (
     <div
@@ -305,7 +313,7 @@ export function QuickLookModal({
         ) : (
           <InspectorBody
             store={store}
-            engine={engine}
+            engine={quickLookEngine}
             entry={entry}
             inQuickLook
             onOpenEdit={() => onSetEditing(true)}

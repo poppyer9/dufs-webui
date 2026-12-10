@@ -9,7 +9,14 @@ import {
   type Entry,
 } from "../api/dufsClient";
 import { EntryIcon } from "../components/EntryIcon";
-import { formatBytes, formatEntryKind, formatEntrySize, formatTimestamp } from "../lib/format";
+import {
+  formatAccessLabel,
+  formatBytes,
+  formatEntryKind,
+  formatEntrySize,
+  formatTimestamp,
+  getExtension,
+} from "../lib/format";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 import {
   classifyEntryPreview,
@@ -46,7 +53,10 @@ export function InspectorBody({
   const category = classifyEntryPreview(entry);
   const language = getHighlightLanguage(entry.name);
 
-  const [sliceMode, setSliceMode] = useState<"head" | "tail">("head");
+  const isLogFile = getExtension(entry.name) === "log";
+  const [sliceMode, setSliceMode] = useState<"head" | "tail">(() =>
+    isLogFile && engine.stickyLogTail ? "tail" : "head",
+  );
   const [formatted, setFormatted] = useState(true);
   const [sliceState, setSliceState] = useState<{ path: string; data: LoadedSlice } | null>(null);
   const [sliceLoading, setSliceLoading] = useState(false);
@@ -62,9 +72,9 @@ export function InspectorBody({
 
   const slice = sliceState && sliceState.path === entryPath ? sliceState.data : null;
 
-  // Reset per-entry transient state when entry changes
+  // Reset per-entry transient state when entry changes (preserving sticky tail for .log files)
   useEffect(() => {
-    setSliceMode("head");
+    setSliceMode(isLogFile && engine.stickyLogTail ? "tail" : "head");
     setFormatted(true);
     setSliceState(null);
     setSliceError(null);
@@ -72,7 +82,7 @@ export function InspectorBody({
     setForceLoadLargeImage(false);
     setHashDigest(null);
     setHashError(null);
-  }, [entryPath, entry.mtime, entry.size]);
+  }, [entryPath, entry.mtime, entry.size, isLogFile, engine]);
 
   const shouldLoadSlice = isTextSliceCategory(category) || category === "unknown";
 
@@ -359,7 +369,10 @@ export function InspectorBody({
                 style={{ height: 22, fontSize: 11 }}
                 data-testid="slice-head-btn"
                 data-active={sliceMode === "head"}
-                onClick={() => setSliceMode("head")}
+                onClick={() => {
+                  if (isLogFile) engine.stickyLogTail = false;
+                  setSliceMode("head");
+                }}
               >
                 Head 64 KB
               </button>
@@ -369,7 +382,10 @@ export function InspectorBody({
                 style={{ height: 22, fontSize: 11 }}
                 data-testid="slice-tail-btn"
                 data-active={sliceMode === "tail"}
-                onClick={() => setSliceMode("tail")}
+                onClick={() => {
+                  if (isLogFile) engine.stickyLogTail = true;
+                  setSliceMode("tail");
+                }}
               >
                 Tail 64 KB
               </button>
@@ -424,13 +440,7 @@ export function InspectorBody({
 
         <div className="wb-meta-key">Permissions</div>
         <div className="wb-meta-val" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <span>
-            {entry.allow_upload && entry.allow_delete
-              ? "read-write"
-              : entry.allow_upload
-                ? "upload-only"
-                : "read-only"}
-          </span>
+          <span>{formatAccessLabel(entry)}</span>
           {(entry.readonly_descendant || !entry.allow_upload || !entry.allow_delete) && (
             <span className="wb-badge" style={{ color: "var(--accent-amber)", gap: 3 }}>
               <ShieldAlert size={10} />
@@ -499,7 +509,7 @@ export function InspectorBody({
             title="Quick Look (Space)"
           >
             <Maximize2 size={12} />
-            <span>Quick Look</span>
+            <span>Quick Look (Space)</span>
           </button>
         )}
 
