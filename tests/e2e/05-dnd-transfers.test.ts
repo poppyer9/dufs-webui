@@ -195,7 +195,7 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
     expect(fs.existsSync(path.join(rwDir, "inbox", "alpha.txt"))).toBe(true);
     expect(fs.existsSync(path.join(rwDir, "alpha.txt"))).toBe(false);
 
-    // 3. Ctrl+drag COPY onto Sidebar folder tree node "/inbox"
+    // 3. Ctrl+drag COPY onto Sidebar folder row "/inbox" (verifies floating Copy badge too)
     await chrome.waitForSelector('[data-tree-dir="/inbox"]');
     await chrome.evalJs(`(() => {
       const row = document.querySelector('[data-entry-name="beta.txt"]');
@@ -302,6 +302,15 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
     });
     await chrome.waitForSelector('[data-entry-name="picked.txt"]');
     expect(fs.readFileSync(path.join(rwDir, "drop-bundle", "picked.txt"), "utf8")).toBe("picked via upload button\n");
+
+    // 8. Collapse Transfer Drawer into status strip pill and expand back
+    await chrome.clickSelector('[data-testid="transfer-toggle-btn"]');
+    await chrome.waitFor(() =>
+      chrome.evalJs<boolean>(`!document.querySelector('[data-testid="transfer-drawer"]')`),
+    );
+    await chrome.waitForSelector('[data-testid="transfer-status-pill"][data-collapsed="true"]');
+    await chrome.clickSelector('[data-testid="transfer-status-pill"]');
+    await chrome.waitForSelector('[data-testid="transfer-drawer"]');
 
     expect(chrome.exceptions).toEqual([]);
   }, 45_000);

@@ -7,13 +7,9 @@ import {
   collectDroppedFiles,
   executeInternalDrop,
   readAllDirectoryEntries,
-} from "../../src/dnd/useEntryDragDrop";
-import {
-  SpeedMeter,
-  TransferQueue,
-  prepareUploadPlan,
-  type TransferTransport,
-} from "../../src/transfers/transferQueue";
+} from "../../src/dnd/entryDragDrop";
+import { SpeedMeter, TransferQueue, type TransferTransport } from "../../src/transfers/transferQueue";
+import { prepareUploadPlan } from "../../src/transfers/uploadPlan";
 
 function makeEntry(name: string, pathType: Entry["path_type"] = "File", size = 128): Entry {
   return {
@@ -482,6 +478,15 @@ describe("Ticket 05 Slice 3: TransferQueue resumable HEAD+PATCH, concurrency 2, 
 
     expect(plan.files.map((f) => f.relativePath)).toEqual(["dup (1).txt", "bundle (1)/a.txt", "fresh.txt"]);
     expect(plan.emptyDirs).toEqual(["bundle (1)/empty"]);
+
+    // Overwrite must DELETE the existing file upfront so paused/retried PUT never appends onto stale old bytes
+    await prepareUploadPlan({
+      client,
+      destDir: "/dest",
+      files: [{ file: new File(["new"], "dup.txt"), relativePath: "dup.txt" }],
+      resolveConflict: async () => ({ action: "overwrite", applyToAll: false }),
+    });
+    expect(requests.some((r) => r.method === "DELETE" && r.url === "/dest/dup.txt")).toBe(true);
   });
 });
 

@@ -2,7 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, FolderOpen } from "lucide-react";
 import { isDirEntry, joinDirAndName, splitParentAndName, type Entry } from "../api/dufsClient";
 import type { TokenCache } from "../dnd/tokenCache";
-import { applyEntryDragStart, hasInternalDragType } from "../dnd/useEntryDragDrop";
+import {
+  applyEntryDragStart,
+  createFolderDropHandlers,
+  hasInternalDragType,
+  type DropIntentPreview,
+} from "../dnd/entryDragDrop";
 import { formatEntryKind, formatEntrySize, formatTimestamp, isImageFile } from "../lib/format";
 import { computeVirtualGridRange, computeVirtualRowRange, useScrollContainerMetrics } from "../lib/useVirtualRows";
 import { getRenameSelectionRange } from "../operations/fileOps";
@@ -119,7 +124,9 @@ interface DirectoryPaneProps {
   onContextMenuEmpty?: (e: React.MouseEvent) => void;
   onRevealEntry?: (entry: Entry) => void;
   tokenCache?: TokenCache | null;
-  onDropOnDir?: (e: React.DragEvent, destDir: string, opts?: { isCanvasBackground?: boolean }) => void;
+  onDropOnDir?: (e: React.DragEvent, destDir: string, opts?: { isDirectoryPaneBackground?: boolean }) => void;
+  dropIntent?: DropIntentPreview | null;
+  onDropIntentChange?: (intent: DropIntentPreview | null) => void;
 }
 
 export function DirectoryPane({
@@ -134,6 +141,8 @@ export function DirectoryPane({
   onRevealEntry,
   tokenCache,
   onDropOnDir,
+  dropIntent,
+  onDropIntentChange,
 }: DirectoryPaneProps) {
   const state = useWorkbenchState(store);
   const metrics = useScrollContainerMetrics(scrollRef);
@@ -146,6 +155,22 @@ export function DirectoryPane({
 
   const [dragOverSubdir, setDragOverSubdir] = useState<string | null>(null);
   const [uploadDropzoneActive, setUploadDropzoneActive] = useState(false);
+
+  const subdirDropProps = (entry: Entry) => {
+    if (!isDirEntry(entry) || !onDropOnDir) return {};
+    const destDir = joinDirAndName(state.directory.href, entry.name);
+    return createFolderDropHandlers({
+      destDir,
+      currentDir: state.directory.href,
+      allowUpload: entry.allow_upload,
+      onHighlight: (active, intent) => {
+        setUploadDropzoneActive(false);
+        setDragOverSubdir(active ? entry.name : null);
+        onDropIntentChange?.(intent);
+      },
+      onDropOnDir: (ev, dir) => onDropOnDir(ev, dir),
+    });
+  };
 
   const handleEntryDragStart = (e: React.DragEvent, entry: Entry) => {
     if (renamingEntryName === entry.name) {
@@ -380,14 +405,17 @@ export function DirectoryPane({
           if (!onDropOnDir) return;
           e.preventDefault();
           const internal = hasInternalDragType(e.dataTransfer);
-          e.dataTransfer.dropEffect = internal ? "none" : state.directory.allow_upload ? "copy" : "none";
-          if (!internal && state.directory.allow_upload && !uploadDropzoneActive) {
+          const allowExternal = !internal && state.directory.allow_upload;
+          e.dataTransfer.dropEffect = allowExternal ? "copy" : "none";
+          if (allowExternal && !uploadDropzoneActive) {
             setUploadDropzoneActive(true);
+            onDropIntentChange?.({ kind: "external-upload", destDir: state.directory.href });
           }
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
             setUploadDropzoneActive(false);
+            onDropIntentChange?.(null);
           }
         }}
         onDrop={(e) => {
@@ -395,7 +423,8 @@ export function DirectoryPane({
           e.preventDefault();
           setUploadDropzoneActive(false);
           setDragOverSubdir(null);
-          onDropOnDir(e, state.directory.href, { isCanvasBackground: true });
+          onDropIntentChange?.(null);
+          onDropOnDir(e, state.directory.href, { isDirectoryPaneBackground: true });
         }}
         onContextMenu={(e) => {
           const targetEl = e.target as HTMLElement;
@@ -404,6 +433,15 @@ export function DirectoryPane({
           }
         }}
       >
+        {dropIntent && (
+          <div className="wb-drop-intent-badge" data-testid="drop-intent-badge">
+            {dropIntent.kind === "internal-move"
+              ? `Move to ${dropIntent.destDir}`
+              : dropIntent.kind === "internal-copy"
+                ? `Copy to ${dropIntent.destDir}`
+                : `Drop files or folders to upload to ${dropIntent.destDir}`}
+          </div>
+        )}
         {state.viewMode === "details" ? (
           <>
             <div className="wb-details-header">
@@ -456,41 +494,7 @@ export function DirectoryPane({
                       }}
                       onContextMenu={(e) => onContextMenuEntry?.(e, entry)}
                       onDragStart={(e) => handleEntryDragStart(e, entry)}
-                      onDragOver={
-                        isDir && onDropOnDir
-                          ? (e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setUploadDropzoneActive(false);
-                              e.dataTransfer.dropEffect = hasInternalDragType(e.dataTransfer)
-                                ? e.ctrlKey || e.altKey
-                                  ? "copy"
-                                  : "move"
-                                : "copy";
-                              if (dragOverSubdir !== entry.name) setDragOverSubdir(entry.name);
-                            }
-                          : undefined
-                      }
-                      onDragLeave={
-                        isDir && onDropOnDir
-                          ? (e) => {
-                              if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverSubdir === entry.name) {
-                                setDragOverSubdir(null);
-                              }
-                            }
-                          : undefined
-                      }
-                      onDrop={
-                        isDir && onDropOnDir
-                          ? (e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setDragOverSubdir(null);
-                              setUploadDropzoneActive(false);
-                              onDropOnDir(e, joinDirAndName(state.directory.href, entry.name));
-                            }
-                          : undefined
-                      }
+                      {...subdirDropProps(entry)}
                     >
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, paddingRight: 10 }}>
                         <EntryIcon entry={entry} size={15} />
@@ -593,41 +597,7 @@ export function DirectoryPane({
                       }}
                       onContextMenu={(e) => onContextMenuEntry?.(e, entry)}
                       onDragStart={(e) => handleEntryDragStart(e, entry)}
-                      onDragOver={
-                        isDir && onDropOnDir
-                          ? (e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setUploadDropzoneActive(false);
-                              e.dataTransfer.dropEffect = hasInternalDragType(e.dataTransfer)
-                                ? e.ctrlKey || e.altKey
-                                  ? "copy"
-                                  : "move"
-                                : "copy";
-                              if (dragOverSubdir !== entry.name) setDragOverSubdir(entry.name);
-                            }
-                          : undefined
-                      }
-                      onDragLeave={
-                        isDir && onDropOnDir
-                          ? (e) => {
-                              if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverSubdir === entry.name) {
-                                setDragOverSubdir(null);
-                              }
-                            }
-                          : undefined
-                      }
-                      onDrop={
-                        isDir && onDropOnDir
-                          ? (e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setDragOverSubdir(null);
-                              setUploadDropzoneActive(false);
-                              onDropOnDir(e, joinDirAndName(state.directory.href, entry.name));
-                            }
-                          : undefined
-                      }
+                      {...subdirDropProps(entry)}
                     >
                       <LazyThumb entry={entry} url={entryUrl} />
                       {isRenaming && onCommitRename && onCancelRename ? (

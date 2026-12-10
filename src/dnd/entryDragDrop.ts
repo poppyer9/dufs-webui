@@ -1,9 +1,12 @@
+import type React from "react";
 import {
   DufsClient,
   isDirEntry,
   joinDirAndName,
   normalizeDirPath,
+  normalizeEntry,
   splitParentAndName,
+  type DirectoryData,
   type Entry,
   type PathType,
 } from "../api/dufsClient";
@@ -28,6 +31,11 @@ export interface DragOutPayloads {
   internalJson: string;
   uriList: string;
   downloadUrl: string | null;
+}
+
+export interface DropIntentPreview {
+  kind: "internal-move" | "internal-copy" | "external-upload";
+  destDir: string;
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -164,7 +172,6 @@ export function applyEntryDragStart(
   e.dataTransfer.setData(DUFS_DRAG_MIME, data.internalJson);
   if (data.uriList) {
     e.dataTransfer.setData("text/uri-list", data.uriList);
-    e.dataTransfer.setData("text/plain", data.uriList);
   }
   if (data.downloadUrl) {
     e.dataTransfer.setData("DownloadURL", data.downloadUrl);
@@ -174,6 +181,56 @@ export function applyEntryDragStart(
 export function hasInternalDragType(dataTransfer: Pick<DataTransfer, "types"> | null | undefined): boolean {
   if (!dataTransfer?.types) return false;
   return Array.from(dataTransfer.types).includes(DUFS_DRAG_MIME);
+}
+
+export interface FolderDropTargetOptions {
+  destDir: string;
+  currentDir: string;
+  allowUpload?: boolean;
+  onHighlight: (active: boolean, intent: DropIntentPreview | null) => void;
+  onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
+}
+
+export function createFolderDropHandlers(opts: FolderDropTargetOptions) {
+  const normDest = normalizeDirPath(opts.destDir);
+  const normCurrent = normalizeDirPath(opts.currentDir);
+
+  return {
+    onDragOver(e: React.DragEvent) {
+      if (!opts.onDropOnDir) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const internal = hasInternalDragType(e.dataTransfer);
+      const isCopy = e.ctrlKey || e.altKey;
+      const sameDirMoveBlocked = internal && !isCopy && normDest === normCurrent;
+      const uploadBlocked = opts.allowUpload === false;
+
+      if (sameDirMoveBlocked || uploadBlocked) {
+        e.dataTransfer.dropEffect = "none";
+        opts.onHighlight(false, null);
+        return;
+      }
+
+      e.dataTransfer.dropEffect = internal ? (isCopy ? "copy" : "move") : "copy";
+      opts.onHighlight(true, {
+        kind: internal ? (isCopy ? "internal-copy" : "internal-move") : "external-upload",
+        destDir: normDest,
+      });
+    },
+    onDragLeave(e: React.DragEvent) {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        opts.onHighlight(false, null);
+      }
+    },
+    onDrop(e: React.DragEvent) {
+      if (!opts.onDropOnDir) return;
+      e.preventDefault();
+      e.stopPropagation();
+      opts.onHighlight(false, null);
+      if (opts.allowUpload === false) return;
+      opts.onDropOnDir(e, normDest);
+    },
+  };
 }
 
 export function readAllDirectoryEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
@@ -293,6 +350,7 @@ export async function executeInternalDrop(opts: {
   destDir: string;
   copyModifier: boolean;
   sourceEntriesLookup?: readonly Entry[];
+  sourceDirectoryPerms?: Pick<DirectoryData, "allow_upload" | "allow_delete">;
   resolveConflict: (prompt: ConflictPrompt) => Promise<ConflictDecision>;
 }): Promise<{ handled: boolean; noOp: boolean; completed: number; skipped: number; mode: "cut" | "copy" }> {
   const parsed = parseInternalDragPayload(opts.rawPayload);
@@ -312,19 +370,19 @@ export async function executeInternalDrop(opts: {
     lookupMap.set(e.name, e);
   }
 
+  const fallbackPerms = opts.sourceDirectoryPerms ?? { allow_upload: true, allow_delete: true };
   const resolvedEntries: Entry[] = parsed.entries.map((ref) => {
     const found = lookupMap.get(ref.name);
     if (found) return found;
-    return {
-      path_type: ref.path_type,
-      name: ref.name,
-      mtime: 0,
-      size: 0,
-      etag: null,
-      allow_upload: true,
-      allow_delete: true,
-      readonly_descendant: false,
-    };
+    return normalizeEntry(
+      {
+        path_type: ref.path_type,
+        name: ref.name,
+        mtime: 0,
+        size: 0,
+      },
+      fallbackPerms,
+    );
   });
 
   if (mode === "cut") {

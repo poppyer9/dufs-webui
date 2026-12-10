@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronRight, Pin } from "lucide-react";
 import { normalizeDirPath } from "../api/dufsClient";
-import { hasInternalDragType } from "../dnd/useEntryDragDrop";
+import { createFolderDropHandlers, type DropIntentPreview } from "../dnd/entryDragDrop";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 
 interface LocationBarProps {
@@ -9,6 +9,7 @@ interface LocationBarProps {
   editing: boolean;
   setEditing: (editing: boolean) => void;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
+  onDropIntentChange?: (intent: DropIntentPreview | null) => void;
 }
 
 export function resolveEnteredPath(currentDir: string, rawInput: string): string {
@@ -19,7 +20,7 @@ export function resolveEnteredPath(currentDir: string, rawInput: string): string
   return normalizeDirPath(`${base}/${trimmed}`);
 }
 
-export function LocationBar({ store, editing, setEditing, onDropOnDir }: LocationBarProps) {
+export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropIntentChange }: LocationBarProps) {
   const state = useWorkbenchState(store);
   const [draft, setDraft] = useState(state.directory.href);
   const [dragOverDir, setDragOverDir] = useState<string | null>(null);
@@ -82,6 +83,15 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir }: Locatio
         const target = idx === 0 ? "/" : segments.slice(0, idx + 1).join("/");
         const label = idx === 0 ? "Root" : seg;
         const isCurrent = idx === segments.length - 1;
+        const dropHandlers = createFolderDropHandlers({
+          destDir: target,
+          currentDir: state.directory.href,
+          onHighlight: (active, intent) => {
+            setDragOverDir(active ? target : null);
+            onDropIntentChange?.(intent);
+          },
+          onDropOnDir,
+        });
         return (
           <React.Fragment key={target}>
             {idx > 0 && <ChevronRight size={12} color="var(--ink-muted)" style={{ flexShrink: 0 }} />}
@@ -92,25 +102,7 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir }: Locatio
               data-breadcrumb-dir={target}
               data-drop-target={dragOverDir === target ? "true" : undefined}
               onClick={() => void store.navigateTo(target)}
-              onDragOver={(e) => {
-                if (!onDropOnDir) return;
-                e.preventDefault();
-                e.stopPropagation();
-                e.dataTransfer.dropEffect = hasInternalDragType(e.dataTransfer) ? (e.ctrlKey || e.altKey ? "copy" : "move") : "copy";
-                if (dragOverDir !== target) setDragOverDir(target);
-              }}
-              onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverDir === target) {
-                  setDragOverDir(null);
-                }
-              }}
-              onDrop={(e) => {
-                if (!onDropOnDir) return;
-                e.preventDefault();
-                e.stopPropagation();
-                setDragOverDir(null);
-                onDropOnDir(e, target);
-              }}
+              {...dropHandlers}
             >
               {label}
             </button>

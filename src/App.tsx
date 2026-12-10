@@ -40,7 +40,8 @@ import {
   collectDroppedFiles,
   executeInternalDrop,
   hasInternalDragType,
-} from "./dnd/useEntryDragDrop";
+  type DropIntentPreview,
+} from "./dnd/entryDragDrop";
 import {
   ConflictResolver,
   type ConflictDecision,
@@ -74,8 +75,13 @@ import { QuickLookModal } from "./preview/QuickLookModal";
 import { RecursiveSearchModal } from "./search/RecursiveSearchModal";
 import { resolveSearchHitReveal } from "./search/searchUtils";
 import { useWorkbenchState, type WorkbenchStore } from "./state/workbenchStore";
-import { TransferDrawer } from "./transfers/TransferDrawer";
-import { TransferQueue, prepareUploadPlan, type UploadFileInput } from "./transfers/transferQueue";
+import {
+  TransferDrawer,
+  TransferStatusPill,
+  formatTransferSummaryText,
+} from "./transfers/TransferDrawer";
+import { TransferQueue } from "./transfers/transferQueue";
+import { prepareUploadPlan, type UploadFileInput } from "./transfers/uploadPlan";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -117,6 +123,8 @@ export function App({ store }: { store: WorkbenchStore }) {
   } | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ text: string; detail?: string } | null>(null);
   const [pasteBusy, setPasteBusy] = useState(false);
+  const [transferDrawerCollapsed, setTransferDrawerCollapsed] = useState(false);
+  const [dropIntent, setDropIntent] = useState<DropIntentPreview | null>(null);
 
   const filterRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -191,6 +199,27 @@ export function App({ store }: { store: WorkbenchStore }) {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [transferSnapshot.activeAndQueuedCount]);
+
+  // Sync transferSummary extension slot in WorkbenchStore & clear drag-intent badge on dragend
+  useEffect(() => {
+    const text = formatTransferSummaryText(transferSnapshot);
+    const activeCount = transferSnapshot.activeAndQueuedCount;
+    const prev = store.getState().transferSummary;
+    const next = text ? { activeCount, text } : null;
+    if ((prev?.activeCount ?? -1) !== (next?.activeCount ?? -1) || (prev?.text ?? null) !== (next?.text ?? null)) {
+      store.setTransferSummary(next);
+    }
+  }, [store, transferSnapshot]);
+
+  useEffect(() => {
+    const clearIntent = () => setDropIntent(null);
+    window.addEventListener("dragend", clearIntent);
+    window.addEventListener("drop", clearIntent);
+    return () => {
+      window.removeEventListener("dragend", clearIntent);
+      window.removeEventListener("drop", clearIntent);
+    };
+  }, []);
 
   // Hydrate direct ?view or ?edit deep-link boots once parent directory loads
   useEffect(() => {
@@ -392,11 +421,13 @@ export function App({ store }: { store: WorkbenchStore }) {
       if (files.length === 0 && emptyDirs.length === 0) return;
       store.setErrorBanner(null);
       try {
+        const curDir = store.getState().directory;
         const plan = await prepareUploadPlan({
           client: store.client,
           destDir,
           files,
           emptyDirs,
+          authFallback: { auth: curDir.auth, user: curDir.user },
           resolveConflict: askConflictDecision,
         });
         for (const relDir of plan.emptyDirs) {
@@ -409,6 +440,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           }
         }
         if (plan.files.length > 0) {
+          setTransferDrawerCollapsed(false);
           transferQueue.enqueue(
             plan.files.map((item) => ({
               file: item.file,
@@ -429,11 +461,13 @@ export function App({ store }: { store: WorkbenchStore }) {
   );
 
   const handleDropOnDir = useCallback(
-    async (e: React.DragEvent, destDir: string, opts?: { isCanvasBackground?: boolean }) => {
+    async (e: React.DragEvent, destDir: string, opts?: { isDirectoryPaneBackground?: boolean }) => {
+      setDropIntent(null);
       if (hasInternalDragType(e.dataTransfer)) {
         const rawPayload = e.dataTransfer.getData(DUFS_DRAG_MIME);
         const normDest = normalizeDirPath(destDir);
-        if (opts?.isCanvasBackground && normDest === store.getState().directory.href) {
+        const curDir = store.getState().directory;
+        if (opts?.isDirectoryPaneBackground && normDest === curDir.href) {
           return;
         }
         store.setErrorBanner(null);
@@ -443,7 +477,8 @@ export function App({ store }: { store: WorkbenchStore }) {
             rawPayload,
             destDir: normDest,
             copyModifier: e.ctrlKey || e.altKey,
-            sourceEntriesLookup: store.getState().directory.paths,
+            sourceEntriesLookup: curDir.paths,
+            sourceDirectoryPerms: { allow_upload: curDir.allow_upload, allow_delete: curDir.allow_delete },
             resolveConflict: askConflictDecision,
           });
           if (!result.handled || result.noOp) return;
@@ -963,6 +998,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           editing={locationEditing}
           setEditing={setLocationEditing}
           onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)}
+          onDropIntentChange={setDropIntent}
         />
 
         <div className="wb-filter-pill">
@@ -1196,7 +1232,11 @@ export function App({ store }: { store: WorkbenchStore }) {
 
       {/* Main Three-Zone Workbench */}
       <div className="wb-body">
-        <Sidebar store={store} onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)} />
+        <Sidebar
+          store={store}
+          onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)}
+          onDropIntentChange={setDropIntent}
+        />
         <DirectoryPane
           store={store}
           scrollRef={scrollRef}
@@ -1207,6 +1247,8 @@ export function App({ store }: { store: WorkbenchStore }) {
           onRevealEntry={revealSearchEntry}
           tokenCache={tokenCache}
           onDropOnDir={(e, destDir, opts) => void handleDropOnDir(e, destDir, opts)}
+          dropIntent={dropIntent}
+          onDropIntentChange={setDropIntent}
           onContextMenuEntry={(e, entry) => {
             e.preventDefault();
             e.stopPropagation();
@@ -1316,7 +1358,11 @@ export function App({ store }: { store: WorkbenchStore }) {
         />
       )}
 
-      <TransferDrawer queue={transferQueue} />
+      <TransferDrawer
+        queue={transferQueue}
+        collapsed={transferDrawerCollapsed}
+        onCollapse={() => setTransferDrawerCollapsed(true)}
+      />
 
       {/* Status Strip */}
       <footer className="wb-status" data-testid="status-strip">
@@ -1337,6 +1383,11 @@ export function App({ store }: { store: WorkbenchStore }) {
               {statusNotice.text}
             </span>
           )}
+          <TransferStatusPill
+            snapshot={transferSnapshot}
+            collapsed={transferDrawerCollapsed}
+            onToggle={() => setTransferDrawerCollapsed((c) => !c)}
+          />
           <span>
             {pasteBusy
               ? "Applying operation…"

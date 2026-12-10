@@ -1,26 +1,50 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronRight, Folder, Pin, X } from "lucide-react";
 import { joinDirAndName } from "../api/dufsClient";
-import { hasInternalDragType } from "../dnd/useEntryDragDrop";
+import { createFolderDropHandlers, type DropIntentPreview } from "../dnd/entryDragDrop";
 import { startHorizontalResize } from "../lib/dragResize";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
+
+type SidebarDropTarget = { kind: "pin" | "tree"; path: string } | null;
 
 interface TreeBranchProps {
   store: WorkbenchStore;
   dirPath: string;
   label: string;
   depth: number;
-  dragOverDir: string | null;
-  setDragOverDir: (dir: string | null) => void;
+  dragTarget: SidebarDropTarget;
+  setDragTarget: (target: SidebarDropTarget) => void;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
+  onDropIntentChange?: (intent: DropIntentPreview | null) => void;
 }
 
-function TreeBranch({ store, dirPath, label, depth, dragOverDir, setDragOverDir, onDropOnDir }: TreeBranchProps) {
+function TreeBranch({
+  store,
+  dirPath,
+  label,
+  depth,
+  dragTarget,
+  setDragTarget,
+  onDropOnDir,
+  onDropIntentChange,
+}: TreeBranchProps) {
   const state = useWorkbenchState(store);
   const expanded = state.expandedTreePaths.has(dirPath);
   const loading = state.loadingTreePaths.has(dirPath);
   const children = state.treeChildren[dirPath];
   const isCurrent = state.directory.href === dirPath;
+
+  const dropHandlers = createFolderDropHandlers({
+    destDir: dirPath,
+    currentDir: state.directory.href,
+    onHighlight: (active, intent) => {
+      setDragTarget(active ? { kind: "tree", path: dirPath } : null);
+      onDropIntentChange?.(intent);
+    },
+    onDropOnDir,
+  });
+
+  const isDropActive = dragTarget?.kind === "tree" && dragTarget.path === dirPath;
 
   return (
     <div>
@@ -28,28 +52,10 @@ function TreeBranch({ store, dirPath, label, depth, dragOverDir, setDragOverDir,
         className="wb-tree-row"
         data-active={isCurrent}
         data-tree-dir={dirPath}
-        data-drop-target={dragOverDir === dirPath ? "true" : undefined}
+        data-drop-target={isDropActive ? "true" : undefined}
         style={{ paddingLeft: 6 + depth * 12 }}
         onClick={() => void store.navigateTo(dirPath)}
-        onDragOver={(e) => {
-          if (!onDropOnDir) return;
-          e.preventDefault();
-          e.stopPropagation();
-          e.dataTransfer.dropEffect = hasInternalDragType(e.dataTransfer) ? (e.ctrlKey || e.altKey ? "copy" : "move") : "copy";
-          if (dragOverDir !== dirPath) setDragOverDir(dirPath);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverDir === dirPath) {
-            setDragOverDir(null);
-          }
-        }}
-        onDrop={(e) => {
-          if (!onDropOnDir) return;
-          e.preventDefault();
-          e.stopPropagation();
-          setDragOverDir(null);
-          onDropOnDir(e, dirPath);
-        }}
+        {...dropHandlers}
       >
         <button
           type="button"
@@ -93,9 +99,10 @@ function TreeBranch({ store, dirPath, label, depth, dragOverDir, setDragOverDir,
               dirPath={childPath}
               label={child.name}
               depth={depth + 1}
-              dragOverDir={dragOverDir}
-              setDragOverDir={setDragOverDir}
+              dragTarget={dragTarget}
+              setDragTarget={setDragTarget}
               onDropOnDir={onDropOnDir}
+              onDropIntentChange={onDropIntentChange}
             />
           );
         })}
@@ -106,12 +113,14 @@ function TreeBranch({ store, dirPath, label, depth, dragOverDir, setDragOverDir,
 export function Sidebar({
   store,
   onDropOnDir,
+  onDropIntentChange,
 }: {
   store: WorkbenchStore;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
+  onDropIntentChange?: (intent: DropIntentPreview | null) => void;
 }) {
   const state = useWorkbenchState(store);
-  const [dragOverDir, setDragOverDir] = useState<string | null>(null);
+  const [dragTarget, setDragTarget] = useState<SidebarDropTarget>(null);
   if (!state.sidebarOpen) return null;
 
   return (
@@ -123,35 +132,26 @@ export function Sidebar({
             {state.pinnedDirs.map((pinPath) => {
               const label = pinPath === "/" ? "Root (/)" : pinPath.split("/").pop() || pinPath;
               const active = state.directory.href === pinPath;
-              const pinTargetKey = `pin:${pinPath}`;
+              const isDropActive = dragTarget?.kind === "pin" && dragTarget.path === pinPath;
+              const pinDropHandlers = createFolderDropHandlers({
+                destDir: pinPath,
+                currentDir: state.directory.href,
+                onHighlight: (hovered, intent) => {
+                  setDragTarget(hovered ? { kind: "pin", path: pinPath } : null);
+                  onDropIntentChange?.(intent);
+                },
+                onDropOnDir,
+              });
               return (
                 <div
                   key={pinPath}
                   className="wb-pin-row"
                   data-active={active}
                   data-pin-dir={pinPath}
-                  data-drop-target={dragOverDir === pinTargetKey ? "true" : undefined}
+                  data-drop-target={isDropActive ? "true" : undefined}
                   title={pinPath}
                   onClick={() => void store.navigateTo(pinPath)}
-                  onDragOver={(e) => {
-                    if (!onDropOnDir) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.dataTransfer.dropEffect = hasInternalDragType(e.dataTransfer) ? (e.ctrlKey || e.altKey ? "copy" : "move") : "copy";
-                    if (dragOverDir !== pinTargetKey) setDragOverDir(pinTargetKey);
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverDir === pinTargetKey) {
-                      setDragOverDir(null);
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (!onDropOnDir) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDragOverDir(null);
-                    onDropOnDir(e, pinPath);
-                  }}
+                  {...pinDropHandlers}
                 >
                   <Pin size={12} style={{ flexShrink: 0 }} />
                   <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -191,9 +191,10 @@ export function Sidebar({
             dirPath="/"
             label="/"
             depth={0}
-            dragOverDir={dragOverDir}
-            setDragOverDir={setDragOverDir}
+            dragTarget={dragTarget}
+            setDragTarget={setDragTarget}
             onDropOnDir={onDropOnDir}
+            onDropIntentChange={onDropIntentChange}
           />
         </div>
       </aside>
