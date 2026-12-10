@@ -78,18 +78,18 @@ export function sortAndFilterEntries(
     ? entries.filter((entry) => entry.name.toLowerCase().includes(needle))
     : [...entries];
 
-  const dir = sortAsc ? 1 : -1;
+  const sortDirection = sortAsc ? 1 : -1;
   filtered.sort((a, b) => {
     const aDir = isDirEntry(a) ? 0 : 1;
     const bDir = isDirEntry(b) ? 0 : 1;
     if (aDir !== bDir) return aDir - bDir;
 
     if (sortKey === "size") {
-      if (a.size !== b.size) return (a.size - b.size) * dir;
+      if (a.size !== b.size) return (a.size - b.size) * sortDirection;
     } else if (sortKey === "mtime") {
-      if (a.mtime !== b.mtime) return (a.mtime - b.mtime) * dir;
+      if (a.mtime !== b.mtime) return (a.mtime - b.mtime) * sortDirection;
     }
-    return NAME_COLLATOR.compare(a.name, b.name) * dir;
+    return NAME_COLLATOR.compare(a.name, b.name) * sortDirection;
   });
 
   return filtered;
@@ -147,10 +147,9 @@ export function moveSelectionFocus(
 
 export function applyMarqueeSelection(
   hitNames: readonly string[],
-  additive: boolean,
-  existing: ReadonlySet<string>,
+  baseSelection: ReadonlySet<string>,
 ): SelectionState {
-  const next = additive ? new Set(existing) : new Set<string>();
+  const next = new Set(baseSelection);
   for (const name of hitNames) next.add(name);
   const first = hitNames[0] ?? null;
   return {
@@ -295,7 +294,7 @@ export class WorkbenchStore {
       inspectorOpen: narrow ? false : readBoolPref(this.storage, "dufs_inspector_open", true),
       inspectorWidth: readNumberPref(this.storage, "dufs_inspector_width", 320, 280, 480),
       pinnedDirs: savedPins.length > 0 ? savedPins.map(normalizeDirPath) : ["/"],
-      expandedTreePaths: new Set(["/"]),
+      expandedTreePaths: new Set<string>(),
       treeChildren: {},
       loadingTreePaths: new Set(),
       selection: { selectedNames: new Set(), focusedName: null, anchorName: null },
@@ -361,10 +360,13 @@ export class WorkbenchStore {
     if (boot.mode === "index") {
       this.client.uriPrefix = boot.directory.uri_prefix;
       const treeChildren = this.seedTreeFromDirectory(boot.directory);
+      const expandedTreePaths = new Set(this.state.expandedTreePaths);
+      if (boot.directory.href === "/") expandedTreePaths.add("/");
       this.setTitleFn(`Index of ${boot.directory.href} - dufs-webui`);
       this.emit({
         directory: boot.directory,
         treeChildren,
+        expandedTreePaths,
         pendingEntryOpen: null,
         errorBanner: null,
       });
@@ -401,6 +403,8 @@ export class WorkbenchStore {
       if (ac.signal.aborted) return;
 
       const treeChildren = this.seedTreeFromDirectory(dir);
+      const expandedTreePaths = new Set(this.state.expandedTreePaths);
+      if (dir.href === "/") expandedTreePaths.add("/");
       const visible = sortAndFilterEntries(dir.paths, this.state.sortKey, this.state.sortAsc, "");
       const focusTarget =
         options?.focusName && visible.some((e) => e.name === options.focusName) ? options.focusName : null;
@@ -421,6 +425,7 @@ export class WorkbenchStore {
         searchQuery: null,
         searchResults: null,
         treeChildren,
+        expandedTreePaths,
         selection,
       });
     } catch (err) {
@@ -625,9 +630,9 @@ export class WorkbenchStore {
     });
   }
 
-  applyMarquee(hitNames: readonly string[], additive: boolean): void {
+  applyMarquee(hitNames: readonly string[], baseSelection: ReadonlySet<string>): void {
     this.emit({
-      selection: applyMarqueeSelection(hitNames, additive, this.state.selection.selectedNames),
+      selection: applyMarqueeSelection(hitNames, baseSelection),
     });
   }
 

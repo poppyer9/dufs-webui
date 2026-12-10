@@ -213,8 +213,15 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
     sel = moveSelectionFocus(names, sel, 1, true);
     expect([...sel.selectedNames]).toEqual(["a", "b", "c", "d", "e"]);
 
-    const marqueeSel = applyMarqueeSelection(["c", "e"], false, sel.selectedNames);
+    const marqueeSel = applyMarqueeSelection(["c", "e"], new Set());
     expect([...marqueeSel.selectedNames]).toEqual(["c", "e"]);
+
+    // Additive marquee intersects against pre-drag snapshot, so shrinking removes transient hits
+    const base = new Set(["a"]);
+    const expanded = applyMarqueeSelection(["b", "c"], base);
+    expect([...expanded.selectedNames]).toEqual(["a", "b", "c"]);
+    const shrunk = applyMarqueeSelection(["b"], base);
+    expect([...shrunk.selectedNames]).toEqual(["a", "b"]);
   });
 
   test("hydrates initial IndexData with zero fetches, navigates via ?json, and expands Sidebar tree lazily without changing current Directory", async () => {

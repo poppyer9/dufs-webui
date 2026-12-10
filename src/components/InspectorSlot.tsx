@@ -1,5 +1,6 @@
 import { Download, FileText, Folder } from "lucide-react";
 import { isDirEntry } from "../api/dufsClient";
+import { startHorizontalResize } from "../lib/dragResize";
 import { formatBytes, formatEntryKind, formatEntrySize, formatTimestamp } from "../lib/format";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 import { EntryIcon } from "./EntryIcon";
@@ -8,19 +9,6 @@ export function InspectorSlot({ store }: { store: WorkbenchStore }) {
   const state = useWorkbenchState(store);
   if (!state.inspectorOpen) return null;
 
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = state.inspectorWidth;
-    const onMove = (ev: MouseEvent) => store.setInspectorWidth(startWidth - (ev.clientX - startX));
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
-
   const selectedEntries = state.directory.paths.filter((e) => state.selection.selectedNames.has(e.name));
   const dirCount = state.directory.paths.filter(isDirEntry).length;
   const fileCount = state.directory.paths.length - dirCount;
@@ -28,7 +16,11 @@ export function InspectorSlot({ store }: { store: WorkbenchStore }) {
 
   return (
     <>
-      <div className="wb-resize-handle" onMouseDown={startResize} title="Resize Inspector" />
+      <div
+        className="wb-resize-handle"
+        onMouseDown={(e) => startHorizontalResize(e, state.inspectorWidth, -1, (w) => store.setInspectorWidth(w))}
+        title="Resize Inspector"
+      />
       <aside className="wb-inspector" data-testid="inspector" style={{ width: state.inspectorWidth }}>
         {selectedEntries.length === 0 && (
           <div>

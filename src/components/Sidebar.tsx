@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Folder, Pin, X } from "lucide-react";
 import { joinDirAndName } from "../api/dufsClient";
+import { startHorizontalResize } from "../lib/dragResize";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 
 interface TreeBranchProps {
@@ -70,19 +71,6 @@ export function Sidebar({ store }: { store: WorkbenchStore }) {
   const state = useWorkbenchState(store);
   if (!state.sidebarOpen) return null;
 
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = state.sidebarWidth;
-    const onMove = (ev: MouseEvent) => store.setSidebarWidth(startWidth + (ev.clientX - startX));
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
-
   return (
     <>
       <aside className="wb-sidebar" data-testid="sidebar" style={{ width: state.sidebarWidth }}>
@@ -137,7 +125,11 @@ export function Sidebar({ store }: { store: WorkbenchStore }) {
           <TreeBranch store={store} dirPath="/" label="/" depth={0} />
         </div>
       </aside>
-      <div className="wb-resize-handle" onMouseDown={startResize} title="Resize Sidebar" />
+      <div
+        className="wb-resize-handle"
+        onMouseDown={(e) => startHorizontalResize(e, state.sidebarWidth, 1, (w) => store.setSidebarWidth(w))}
+        title="Resize Sidebar"
+      />
     </>
   );
 }

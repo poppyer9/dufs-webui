@@ -62,6 +62,16 @@ export function App({ store }: { store: WorkbenchStore }) {
       } else if (rowBottom > container.scrollTop + container.clientHeight) {
         container.scrollTop = rowBottom - container.clientHeight;
       }
+    } else {
+      const cols = Math.max(1, Math.floor((container.clientWidth - 32 + 12) / (164 + 12)));
+      const row = Math.floor(idx / cols);
+      const tileTop = 16 + row * (146 + 12);
+      const tileBottom = tileTop + 146;
+      if (tileTop < container.scrollTop) {
+        container.scrollTop = tileTop;
+      } else if (tileBottom > container.scrollTop + container.clientHeight) {
+        container.scrollTop = tileBottom - container.clientHeight;
+      }
     }
   }, [state.selection.focusedName, state.viewMode, store]);
 

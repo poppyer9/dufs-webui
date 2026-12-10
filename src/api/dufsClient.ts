@@ -241,11 +241,7 @@ export function buildEntryUrl(
   name: string,
   isDir = false,
 ): string {
-  const prefix = normalizeUriPrefix(uriPrefix);
-  const fullPath = joinDirAndName(dirHref, name);
-  if (fullPath === "/") return prefix;
-  const encoded = encodePathSegments(fullPath);
-  return isDir ? `${prefix}${encoded}/` : `${prefix}${encoded}`;
+  return buildAbsolutePathUrl(uriPrefix, joinDirAndName(dirHref, name), isDir);
 }
 
 export function buildAbsolutePathUrl(uriPrefix: string, entryPath: string, isDir = false): string {
@@ -400,8 +396,7 @@ export class DufsClient {
     return buildEntryUrl(this.uriPrefix, dirHref, name, isDir);
   }
 
-  async listDirectory(dirHref: string, signal?: AbortSignal): Promise<DirectoryData> {
-    const url = buildDirJsonUrl(this.uriPrefix, dirHref);
+  private async getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     const res = await assertOk(
       await this.transport.request(url, {
         method: "GET",
@@ -409,7 +404,11 @@ export class DufsClient {
         signal,
       }),
     );
-    const payload = (await res.json()) as IndexPayload;
+    return (await res.json()) as T;
+  }
+
+  async listDirectory(dirHref: string, signal?: AbortSignal): Promise<DirectoryData> {
+    const payload = await this.getJson<IndexPayload>(buildDirJsonUrl(this.uriPrefix, dirHref), signal);
     const dir = normalizeDirectoryPayload(payload);
     this.uriPrefix = dir.uri_prefix;
     return dir;
@@ -417,27 +416,12 @@ export class DufsClient {
 
   async searchDirectory(dirHref: string, query: string, signal?: AbortSignal): Promise<DirectoryData> {
     const url = `${buildDirUrl(this.uriPrefix, dirHref)}?q=${encodeURIComponent(query)}&json`;
-    const res = await assertOk(
-      await this.transport.request(url, {
-        method: "GET",
-        cache: "no-store",
-        signal,
-      }),
-    );
-    const payload = (await res.json()) as IndexPayload;
+    const payload = await this.getJson<IndexPayload>(url, signal);
     return normalizeDirectoryPayload(payload);
   }
 
   async statEntry(entryPath: string, signal?: AbortSignal): Promise<IndexPayload> {
-    const url = `${buildAbsolutePathUrl(this.uriPrefix, entryPath)}?json`;
-    const res = await assertOk(
-      await this.transport.request(url, {
-        method: "GET",
-        cache: "no-store",
-        signal,
-      }),
-    );
-    return (await res.json()) as IndexPayload;
+    return this.getJson<IndexPayload>(`${buildAbsolutePathUrl(this.uriPrefix, entryPath)}?json`, signal);
   }
 
   async fetchPreviewSlice(entryPath: string, req: PreviewSliceRequest): Promise<PreviewSliceResponse> {

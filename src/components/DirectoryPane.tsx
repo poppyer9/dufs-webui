@@ -70,7 +70,7 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
     startY: number;
     curX: number;
     curY: number;
-    additive: boolean;
+    baseSelection: Set<string>;
   } | null>(null);
 
   const handleOpen = (entry: Entry) => {
@@ -121,10 +121,11 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
     const startX = e.clientX - rect.left + container.scrollLeft;
     const startY = e.clientY - rect.top + container.scrollTop;
     const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+    const baseSelection = additive ? new Set(state.selection.selectedNames) : new Set<string>();
     if (!additive) {
       store.clearSelection();
     }
-    setMarquee({ active: false, startX, startY, curX: startX, curY: startY, additive });
+    setMarquee({ active: false, startX, startY, curX: startX, curY: startY, baseSelection });
   };
 
   useEffect(() => {
@@ -169,7 +170,7 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
             }
           }
         }
-        store.applyMarquee(hits, marquee.additive);
+        store.applyMarquee(hits, marquee.baseSelection);
       }
 
       setMarquee((prev) => (prev ? { ...prev, active, curX, curY } : null));
@@ -209,6 +210,15 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
     if (state.sortKey !== key) return null;
     return state.sortAsc ? <ArrowUp size={11} /> : <ArrowDown size={11} />;
   };
+
+  const emptyDirectoryEl = (
+    <div
+      data-testid="empty-directory"
+      style={{ padding: "48px 16px", textAlign: "center", color: "var(--ink-secondary)" }}
+    >
+      {state.filter ? "No entries match your filter." : "This directory is empty."}
+    </div>
+  );
 
   return (
     <main className="wb-pane" data-testid="directory-pane">
@@ -265,12 +275,7 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
             </div>
 
             {visibleEntries.length === 0 ? (
-              <div
-                data-testid="empty-directory"
-                style={{ padding: "48px 16px", textAlign: "center", color: "var(--ink-secondary)" }}
-              >
-                {state.filter ? "No entries match your filter." : "This directory is empty."}
-              </div>
+              emptyDirectoryEl
             ) : (
               <div style={{ position: "relative", height: rowWindow.totalHeight }}>
                 {visibleEntries.slice(rowWindow.startIndex, rowWindow.endIndex).map((entry, idx) => {
@@ -329,12 +334,7 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
             )}
           </>
         ) : visibleEntries.length === 0 ? (
-          <div
-            data-testid="empty-directory"
-            style={{ padding: "48px 16px", textAlign: "center", color: "var(--ink-secondary)" }}
-          >
-            {state.filter ? "No entries match your filter." : "This directory is empty."}
-          </div>
+          emptyDirectoryEl
         ) : (
           <div style={{ padding: ICONS_PADDING }}>
             <div style={{ position: "relative", height: gridWindow.totalHeight }}>
