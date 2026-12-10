@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, FilePlus, FolderPlus, Trash2, X } from "lucide-react";
 import type { Entry } from "../api/dufsClient";
+import { useModalKeys } from "./useModalKeys";
 
 export interface NameInputDialogProps {
   kind: "folder" | "file";
@@ -27,17 +28,7 @@ export function NameInputDialog({ kind, currentDir, onSubmit, onCancel }: NameIn
     inputRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onCancel]);
+  useModalKeys({ onEscape: onCancel, disabled: submitting });
 
   const title = kind === "folder" ? "New Folder" : "New File";
   const placeholder = kind === "folder" ? "folder-name" : "notes.md";
@@ -133,22 +124,14 @@ export function DeleteConfirmDialog({ entries, onConfirm, onCancel }: DeleteConf
     confirmRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!busy) onCancel();
-      } else if (e.key === "Enter" && !busy) {
-        e.preventDefault();
-        e.stopPropagation();
-        setBusy(true);
-        void Promise.resolve(onConfirm()).finally(() => setBusy(false));
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [busy, onCancel, onConfirm]);
+  useModalKeys({
+    onEscape: onCancel,
+    onEnter: () => {
+      setBusy(true);
+      void Promise.resolve(onConfirm()).finally(() => setBusy(false));
+    },
+    disabled: busy,
+  });
 
   return (
     <div
@@ -224,21 +207,7 @@ export interface BatchDownloadConfirmDialogProps {
 }
 
 export function BatchDownloadConfirmDialog({ count, onConfirm, onCancel }: BatchDownloadConfirmDialogProps) {
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        e.stopPropagation();
-        onConfirm();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onCancel, onConfirm]);
+  useModalKeys({ onEscape: onCancel, onEnter: onConfirm });
 
   return (
     <div

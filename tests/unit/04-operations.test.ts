@@ -444,4 +444,89 @@ describe("Slice 3: Recursive Search reveal and Auth signed links", () => {
     expect(dirUrl).toBe("http://127.0.0.1:5000/sub/runs/ckpts/?zip&token=tok_dir");
     expect(requested).toEqual(["/sub/runs/2026/report%20final.txt?tokengen"]);
   });
+
+  test("review fixes: CHECKAUTH targets dest subpath, directory copy Overwrite deletes dest first, and signed links respect allow_archive", async () => {
+    const ops: Array<{ method: string; url: string }> = [];
+    const transport: DufsTransport = {
+      async request(url, init) {
+        const method = init?.method ?? "GET";
+        ops.push({ method, url });
+        if (url === "/public/dest/?json") {
+          return new Response(
+            JSON.stringify({
+              href: "/public/dest",
+              kind: "Index",
+              uri_prefix: "/",
+              allow_upload: true,
+              allow_delete: true,
+              dir_exists: true,
+              auth: true,
+              user: null,
+              paths: [{ path_type: "Dir", name: "tree", mtime: 100, size: 1 }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url === "/src/tree/?json") {
+          return new Response(
+            JSON.stringify({
+              href: "/src/tree",
+              kind: "Index",
+              uri_prefix: "/",
+              allow_upload: true,
+              allow_delete: true,
+              dir_exists: true,
+              auth: true,
+              user: null,
+              paths: [{ path_type: "File", name: "fresh.txt", mtime: 100, size: 5 }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (method === "CHECKAUTH") return new Response("", { status: 200 });
+        if (method === "DELETE" || method === "COPY") return new Response(null, { status: 204 });
+        if (method === "MKCOL") return new Response(null, { status: 201 });
+        return new Response("", { status: 404 });
+      },
+    };
+    const client = new DufsClient({ transport });
+
+    await executeBatchPaste({
+      client,
+      mode: "copy",
+      sourceDir: "/src",
+      entries: [makeEntry({ path_type: "Dir", name: "tree" })],
+      destDir: "/public/dest",
+      resolveConflict: async () => ({ action: "overwrite", applyToAll: false }),
+    });
+
+    expect(ops).toContainEqual({ method: "CHECKAUTH", url: "/public/dest/" });
+    const delIdx = ops.findIndex((o) => o.method === "DELETE" && o.url === "/public/dest/tree/");
+    const mkcolIdx = ops.findIndex((o) => o.method === "MKCOL" && o.url === "/public/dest/tree/");
+    expect(delIdx).toBeGreaterThan(-1);
+    expect(mkcolIdx).toBeGreaterThan(delIdx);
+
+    const noArchiveItems = buildContextMenuItems({
+      directory: {
+        href: "/",
+        kind: "Index",
+        uri_prefix: "/",
+        allow_upload: true,
+        allow_delete: true,
+        allow_search: true,
+        allow_archive: false,
+        dir_exists: true,
+        auth: true,
+        user: "admin",
+        paths: [],
+      },
+      selectedEntries: [makeEntry({ path_type: "Dir", name: "folder" })],
+      hasClipboard: false,
+      isSearchMode: false,
+      pinnedDirs: ["/"],
+    });
+    const signedDir = noArchiveItems.find((i) => i.id === "copy-signed-link");
+    expect(signedDir?.disabled).toBe(true);
+    expect(signedDir?.reason).toContain("Archive (.zip) downloads are disabled");
+  });
 });

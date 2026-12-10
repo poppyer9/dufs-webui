@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
+import { useModalKeys } from "./useModalKeys";
 
 export type ConflictAction = "overwrite" | "skip" | "keep-both";
 
@@ -28,17 +29,7 @@ export function ConflictResolver({ prompt, onResolve, onCancel }: ConflictResolv
     setApplyToAll(false);
   }, [prompt.sourceName, prompt.destDir]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onCancel]);
+  useModalKeys({ onEscape: onCancel });
 
   return (
     <div

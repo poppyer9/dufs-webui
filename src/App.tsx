@@ -25,7 +25,6 @@ import {
   formatDufsErrorMessage,
   isDirEntry,
   joinDirAndName,
-  splitParentAndName,
   type Entry,
 } from "./api/dufsClient";
 import { AuthControls } from "./auth/AuthControls";
@@ -50,8 +49,10 @@ import {
   canMoveEntry,
   ensureAuthForWrite,
   executeBatchPaste,
+  executeDeleteEntries,
+  executeRenameEntry,
   formatDeniedReason,
-  resolveKeepBothName,
+  refreshDirectoryOrSearch,
 } from "./operations/fileOps";
 import {
   BatchDownloadConfirmDialog,
@@ -336,10 +337,7 @@ export function App({ store }: { store: WorkbenchStore }) {
     async (entry: Entry, rawNextName: string) => {
       setRenamingName(null);
       const trimmed = rawNextName.trim();
-      const cur = store.getState();
-      const srcPath = joinDirAndName(cur.directory.href, entry.name);
-      const { parentHref, name: oldBase } = splitParentAndName(srcPath);
-      if (!trimmed || trimmed === oldBase) return;
+      if (!trimmed) return;
 
       const validationErr = validateEntryName(trimmed);
       if (validationErr) {
@@ -347,56 +345,16 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
 
-      const isDir = isDirEntry(entry);
-      const destPath = joinDirAndName(parentHref, trimmed);
-
       try {
-        await ensureAuthForWrite(store.client, cur.directory);
-        let finalName = trimmed;
-
-        try {
-          await store.client.moveEntry(srcPath, destPath, false, isDir);
-        } catch (err) {
-          const isExists =
-            err instanceof DufsApiError &&
-            (err.code === "destination-exists" || err.code === "already-exists" || err.status === 412);
-          if (!isExists) throw err;
-
-          const parentListing = await store.client.listDirectory(parentHref);
-          const existingNames = new Set(parentListing.paths.map((item) => item.name));
-          const existingTarget = parentListing.paths.find((item) => item.name === trimmed);
-          const canOverwrite =
-            parentListing.allow_delete &&
-            (existingTarget ? existingTarget.allow_delete && !existingTarget.readonly_descendant : true);
-
-          const decision = await askConflictDecision({
-            sourceName: trimmed,
-            destDir: parentHref,
-            canOverwrite,
-            remainingCount: 1,
-          });
-
-          if (decision.action === "skip") return;
-          if (decision.action === "keep-both") {
-            finalName = resolveKeepBothName(trimmed, existingNames, isDir);
-            await store.client.moveEntry(srcPath, joinDirAndName(parentHref, finalName), false, isDir);
-          } else if (decision.action === "overwrite") {
-            if (!canOverwrite) {
-              throw new DufsApiError(403, "delete-disabled", "Cannot overwrite read-only destination entry.");
-            }
-            if (existingTarget && (isDirEntry(existingTarget) || isDirEntry(existingTarget) !== isDir)) {
-              await store.client.deleteEntry(destPath, isDirEntry(existingTarget));
-            }
-            await store.client.moveEntry(srcPath, destPath, true, isDir);
-          }
-        }
-
-        store.clearTreeCache();
-        if (cur.searchResults !== null && cur.searchQuery) {
-          const refreshedSearch = await store.client.searchDirectory(cur.directory.href, cur.searchQuery);
-          store.setSearchState(cur.searchQuery, refreshedSearch.paths);
-        } else {
-          await store.navigateTo(cur.directory.href, { pushHistory: false, focusName: finalName });
+        const finalName = await executeRenameEntry({
+          client: store.client,
+          directory: store.getState().directory,
+          entry,
+          nextName: trimmed,
+          resolveConflict: askConflictDecision,
+        });
+        if (finalName) {
+          await refreshDirectoryOrSearch(store, finalName);
         }
       } catch (err) {
         if (!(err instanceof ConflictCancelledError)) {
@@ -423,22 +381,11 @@ export function App({ store }: { store: WorkbenchStore }) {
   const handleConfirmDelete = useCallback(async () => {
     const entries = deleteDialogEntries;
     if (!entries || entries.length === 0) return;
-    const cur = store.getState();
 
     try {
-      await ensureAuthForWrite(store.client, cur.directory);
-      for (const entry of entries) {
-        const entryPath = joinDirAndName(cur.directory.href, entry.name);
-        await store.client.deleteEntry(entryPath, isDirEntry(entry));
-      }
+      await executeDeleteEntries(store.client, store.getState().directory, entries);
       setDeleteDialogEntries(null);
-      store.clearTreeCache();
-      if (cur.searchResults !== null && cur.searchQuery) {
-        const refreshedSearch = await store.client.searchDirectory(cur.directory.href, cur.searchQuery);
-        store.setSearchState(cur.searchQuery, refreshedSearch.paths);
-      } else {
-        await store.navigateTo(cur.directory.href, { pushHistory: false });
-      }
+      await refreshDirectoryOrSearch(store);
       showNotice(`Deleted ${entries.length} ${entries.length === 1 ? "item" : "items"}`);
     } catch (err) {
       setDeleteDialogEntries(null);
@@ -1089,7 +1036,7 @@ export function App({ store }: { store: WorkbenchStore }) {
             }
             setContextMenu({ x: e.clientX, y: e.clientY, entries: entriesForMenu });
           }}
-          onContextMenuCanvas={(e) => {
+          onContextMenuEmpty={(e) => {
             e.preventDefault();
             store.clearSelection();
             setContextMenu({ x: e.clientX, y: e.clientY, entries: [] });

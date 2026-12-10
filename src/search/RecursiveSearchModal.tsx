@@ -7,6 +7,7 @@ import {
 } from "../api/dufsClient";
 import { EntryIcon } from "../components/EntryIcon";
 import { formatEntrySize } from "../lib/format";
+import { useModalKeys } from "../operations/useModalKeys";
 import type { WorkbenchStore } from "../state/workbenchStore";
 import { resolveSearchHitReveal } from "./searchUtils";
 
@@ -37,17 +38,7 @@ export function RecursiveSearchModal({
     return () => abortRef.current?.abort();
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onClose]);
+  useModalKeys({ onEscape: onClose });
 
   const runSearch = async (rawTerm: string, applyToPane: boolean) => {
     const trimmed = rawTerm.trim();

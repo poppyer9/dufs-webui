@@ -9,6 +9,7 @@ import {
   type DirectoryData,
   type Entry,
 } from "../api/dufsClient";
+import type { WorkbenchStore } from "../state/workbenchStore";
 import type { ConflictAction, ConflictDecision, ConflictPrompt } from "./ConflictResolver";
 
 const MULTI_PART_TAR_RE = /^(.+)(\.tar\.(?:gz|bz2|xz|zst|lz4|br|z))$/i;
@@ -78,9 +79,46 @@ export function canDeleteEntry(entry: Pick<Entry, "allow_delete" | "readonly_des
   return entry.allow_delete && !entry.readonly_descendant;
 }
 
-export async function ensureAuthForWrite(client: DufsClient, dir: Pick<DirectoryData, "auth" | "user">): Promise<void> {
+export function canOverwriteTarget(destAllowDelete: boolean, existingTarget?: Entry): boolean {
+  return (
+    destAllowDelete &&
+    (existingTarget ? existingTarget.allow_delete && !existingTarget.readonly_descendant : true)
+  );
+}
+
+async function prepareOverwriteDestination(
+  client: DufsClient,
+  destPath: string,
+  existingTarget: Entry | undefined,
+  isSourceDir: boolean,
+  forceReplaceDir = false,
+): Promise<void> {
+  if (!existingTarget) return;
+  const existingIsDir = isDirEntry(existingTarget);
+  if (existingIsDir && (forceReplaceDir || !isSourceDir)) {
+    await client.deleteEntry(destPath, true);
+  } else if (!existingIsDir && isSourceDir) {
+    await client.deleteEntry(destPath, false);
+  }
+}
+
+export async function ensureAuthForWrite(
+  client: DufsClient,
+  dir: Pick<DirectoryData, "href" | "auth" | "user">,
+): Promise<void> {
   if (dir.auth && !dir.user) {
-    await client.checkAuth(false);
+    await client.checkAuth(false, dir.href);
+  }
+}
+
+export async function refreshDirectoryOrSearch(store: WorkbenchStore, focusName?: string): Promise<void> {
+  const cur = store.getState();
+  store.clearTreeCache();
+  if (cur.searchResults !== null && cur.searchQuery) {
+    const refreshedSearch = await store.client.searchDirectory(cur.directory.href, cur.searchQuery);
+    store.setSearchState(cur.searchQuery, refreshedSearch.paths);
+  } else {
+    await store.navigateTo(cur.directory.href, { pushHistory: false, focusName });
   }
 }
 
@@ -173,9 +211,7 @@ export async function executeBatchPaste(opts: BatchPasteOptions): Promise<BatchP
 
     if (existingNames.has(targetName)) {
       const existingTarget = existingByName.get(targetName);
-      const canOverwrite =
-        destListing.allow_delete &&
-        (existingTarget ? existingTarget.allow_delete && !existingTarget.readonly_descendant : true);
+      const canOverwrite = canOverwriteTarget(destListing.allow_delete, existingTarget);
 
       let action: ConflictAction;
       if (applyAllAction) {
@@ -184,7 +220,10 @@ export async function executeBatchPaste(opts: BatchPasteOptions): Promise<BatchP
             sourceName: targetName,
             destDir,
             canOverwrite,
-            remainingCount: opts.entries.slice(i).filter((e) => existingNames.has(splitParentAndName(e.name).name)).length,
+            remainingCount: Math.max(
+              1,
+              opts.entries.slice(i).filter((e) => existingNames.has(splitParentAndName(e.name).name)).length,
+            ),
           });
           action = decision.action;
           if (decision.applyToAll) applyAllAction = decision.action;
@@ -225,18 +264,18 @@ export async function executeBatchPaste(opts: BatchPasteOptions): Promise<BatchP
     const existingDest = existingByName.get(targetName);
 
     if (opts.mode === "cut") {
-      if (overwrite && existingDest && (isDirEntry(existingDest) || isDirEntry(existingDest) !== isDir)) {
-        await opts.client.deleteEntry(destPath, isDirEntry(existingDest));
+      if (overwrite) {
+        await prepareOverwriteDestination(opts.client, destPath, existingDest, isDir, true);
       }
       await opts.client.moveEntry(srcPath, destPath, overwrite, isDir);
     } else if (isDir) {
-      if (overwrite && existingDest && !isDirEntry(existingDest)) {
-        await opts.client.deleteEntry(destPath, false);
+      if (overwrite) {
+        await prepareOverwriteDestination(opts.client, destPath, existingDest, true, true);
       }
       await copyDirectoryRecursive(opts.client, srcPath, destPath, overwrite);
     } else {
-      if (overwrite && existingDest && isDirEntry(existingDest)) {
-        await opts.client.deleteEntry(destPath, true);
+      if (overwrite) {
+        await prepareOverwriteDestination(opts.client, destPath, existingDest, false, false);
       }
       await opts.client.copyFile(srcPath, destPath, overwrite);
     }
@@ -246,4 +285,70 @@ export async function executeBatchPaste(opts: BatchPasteOptions): Promise<BatchP
   }
 
   return { completed, skipped };
+}
+
+export async function executeRenameEntry(opts: {
+  client: DufsClient;
+  directory: DirectoryData;
+  entry: Entry;
+  nextName: string;
+  resolveConflict: (prompt: ConflictPrompt) => Promise<ConflictDecision>;
+}): Promise<string | null> {
+  const { client, directory, entry, nextName, resolveConflict } = opts;
+  const srcPath = joinDirAndName(directory.href, entry.name);
+  const { parentHref, name: oldBase } = splitParentAndName(srcPath);
+  if (!nextName || nextName === oldBase) return null;
+
+  const isDir = isDirEntry(entry);
+  const destPath = joinDirAndName(parentHref, nextName);
+
+  await ensureAuthForWrite(client, { href: parentHref, auth: directory.auth, user: directory.user });
+
+  try {
+    await client.moveEntry(srcPath, destPath, false, isDir);
+    return nextName;
+  } catch (err) {
+    const isExists =
+      err instanceof DufsApiError &&
+      (err.code === "destination-exists" || err.code === "already-exists" || err.status === 412);
+    if (!isExists) throw err;
+
+    const parentListing = await client.listDirectory(parentHref);
+    const existingNames = new Set(parentListing.paths.map((item) => item.name));
+    const existingTarget = parentListing.paths.find((item) => item.name === nextName);
+    const canOverwrite = canOverwriteTarget(parentListing.allow_delete, existingTarget);
+
+    const decision = await resolveConflict({
+      sourceName: nextName,
+      destDir: parentHref,
+      canOverwrite,
+      remainingCount: 1,
+    });
+
+    if (decision.action === "skip") return null;
+    if (decision.action === "keep-both") {
+      const finalName = resolveKeepBothName(nextName, existingNames, isDir);
+      await client.moveEntry(srcPath, joinDirAndName(parentHref, finalName), false, isDir);
+      return finalName;
+    }
+
+    if (!canOverwrite) {
+      throw new DufsApiError(403, "delete-disabled", "Cannot overwrite read-only destination entry.");
+    }
+    await prepareOverwriteDestination(client, destPath, existingTarget, isDir, true);
+    await client.moveEntry(srcPath, destPath, true, isDir);
+    return nextName;
+  }
+}
+
+export async function executeDeleteEntries(
+  client: DufsClient,
+  directory: DirectoryData,
+  entries: readonly Entry[],
+): Promise<void> {
+  await ensureAuthForWrite(client, directory);
+  for (const entry of entries) {
+    const entryPath = joinDirAndName(directory.href, entry.name);
+    await client.deleteEntry(entryPath, isDirEntry(entry));
+  }
 }

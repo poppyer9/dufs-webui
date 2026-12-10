@@ -113,7 +113,7 @@ interface DirectoryPaneProps {
   onCommitRename?: (entry: Entry, nextName: string) => Promise<void> | void;
   onCancelRename?: () => void;
   onContextMenuEntry?: (e: React.MouseEvent, entry: Entry) => void;
-  onContextMenuCanvas?: (e: React.MouseEvent) => void;
+  onContextMenuEmpty?: (e: React.MouseEvent) => void;
   onRevealEntry?: (entry: Entry) => void;
 }
 
@@ -125,7 +125,7 @@ export function DirectoryPane({
   onCommitRename,
   onCancelRename,
   onContextMenuEntry,
-  onContextMenuCanvas,
+  onContextMenuEmpty,
   onRevealEntry,
 }: DirectoryPaneProps) {
   const state = useWorkbenchState(store);
@@ -347,7 +347,7 @@ export function DirectoryPane({
         onContextMenu={(e) => {
           const targetEl = e.target as HTMLElement;
           if (!targetEl.closest("[data-entry-name]")) {
-            onContextMenuCanvas?.(e);
+            onContextMenuEmpty?.(e);
           }
         }}
       >

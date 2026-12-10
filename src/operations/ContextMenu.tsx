@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { isDirEntry, joinDirAndName, type DirectoryData, type Entry } from "../api/dufsClient";
 import { isEditableCandidate } from "../preview/fileClassify";
 import { canDeleteEntry, canMoveEntry, formatDeniedReason } from "./fileOps";
+import { useModalKeys } from "./useModalKeys";
 
 export type ContextMenuActionId =
   | "open"
@@ -159,10 +160,12 @@ export function buildContextMenuItems(opts: BuildContextMenuOptions): ContextMen
     });
 
     if (directory.auth && directory.user) {
+      const signedDisabled = isDir && !directory.allow_archive;
       items.push({
         id: "copy-signed-link",
         label: "Copy Signed Link",
-        disabled: false,
+        disabled: signedDisabled,
+        reason: signedDisabled ? "Archive (.zip) downloads are disabled" : undefined,
       });
     }
 
@@ -286,24 +289,17 @@ export interface ContextMenuProps {
 export function ContextMenu({ x, y, items, onAction, onClose }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
+  useModalKeys({ onEscape: onClose });
+
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
     window.addEventListener("mousedown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [onClose]);
 

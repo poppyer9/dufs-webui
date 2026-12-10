@@ -91,6 +91,10 @@ export function InspectorSlot({
 
   const triggerDownloads = (entries: Entry[]) => {
     const targets = buildDownloadTargets(store.client, state.directory.href, entries, state.directory.allow_archive);
+    if (targets.length === 0) {
+      store.setErrorBanner("Archive (.zip) downloads are disabled for folders.");
+      return;
+    }
     triggerNativeDownloads(targets);
   };
 
@@ -183,6 +187,12 @@ export function InspectorSlot({
                     className="wb-btn"
                     data-testid="inspector-signed-link-btn"
                     style={{ height: 22, fontSize: 11 }}
+                    disabled={isDirEntry(selectedEntries[0]) && !state.directory.allow_archive}
+                    title={
+                      isDirEntry(selectedEntries[0]) && !state.directory.allow_archive
+                        ? "Archive (.zip) downloads are disabled"
+                        : "Copy signed download link"
+                    }
                     onClick={() => onCopySignedLink(selectedEntries[0])}
                   >
                     <Link2 size={11} />
