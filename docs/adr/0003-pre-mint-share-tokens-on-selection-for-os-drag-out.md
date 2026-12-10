@@ -1,0 +1,3 @@
+# Pre-mint share tokens on selection for authenticated OS drag-out
+
+When a user is authenticated (`DATA.user` is present), `dufs-webui` lazily requests and caches a short-lived `?tokengen` token for selected **Entries** in the background so `dragstart` can synchronously populate `text/uri-list` and `DownloadURL` with pre-signed `?token=` URLs. HTML5 `dragstart` `dataTransfer` mutation is strictly synchronous (cannot `await fetch`), Chromium on Linux compiles out `DownloadURL`, and external file managers like KDE Dolphin (`kio_http`) fetch dropped `text/uri-list` URLs outside the browser's HTTP Basic/Digest auth session; pre-minting on selection makes browser-to-OS drag-out work seamlessly under `dufs -a` instead of failing with `401 Unauthorized`.
