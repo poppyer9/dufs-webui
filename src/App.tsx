@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowLeft,
   ArrowUp,
@@ -25,6 +25,7 @@ import {
   formatDufsErrorMessage,
   isDirEntry,
   joinDirAndName,
+  normalizeDirPath,
   type Entry,
 } from "./api/dufsClient";
 import { AuthControls } from "./auth/AuthControls";
@@ -33,6 +34,13 @@ import { DirectoryPane } from "./components/DirectoryPane";
 import { InspectorSlot } from "./components/InspectorSlot";
 import { LocationBar } from "./components/LocationBar";
 import { Sidebar } from "./components/Sidebar";
+import { TokenCache } from "./dnd/tokenCache";
+import {
+  DUFS_DRAG_MIME,
+  collectDroppedFiles,
+  executeInternalDrop,
+  hasInternalDragType,
+} from "./dnd/useEntryDragDrop";
 import {
   ConflictResolver,
   type ConflictDecision,
@@ -66,6 +74,8 @@ import { QuickLookModal } from "./preview/QuickLookModal";
 import { RecursiveSearchModal } from "./search/RecursiveSearchModal";
 import { resolveSearchHitReveal } from "./search/searchUtils";
 import { useWorkbenchState, type WorkbenchStore } from "./state/workbenchStore";
+import { TransferDrawer } from "./transfers/TransferDrawer";
+import { TransferQueue, prepareUploadPlan, type UploadFileInput } from "./transfers/transferQueue";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -110,10 +120,40 @@ export function App({ store }: { store: WorkbenchStore }) {
 
   const filterRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const quickLookOpenRef = useRef(false);
   const modalOpenRef = useRef(false);
   const editorDirtyRef = useRef(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settledTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const prevAuthUserRef = useRef<string | null>(state.directory.user);
+
+  const tokenCache = useMemo(() => new TokenCache(store.client), [store]);
+  const transferQueue = useMemo(
+    () =>
+      new TransferQueue(store.client, {
+        onDirectorySettled: (settledDir) => {
+          store.clearTreeCache();
+          const curDir = store.getState().directory.href;
+          if (curDir !== settledDir) return;
+          const prevTimer = settledTimersRef.current.get(settledDir);
+          if (prevTimer) clearTimeout(prevTimer);
+          const timer = setTimeout(() => {
+            settledTimersRef.current.delete(settledDir);
+            if (store.getState().directory.href === settledDir) {
+              void store.refresh();
+            }
+          }, 120);
+          settledTimersRef.current.set(settledDir, timer);
+        },
+      }),
+    [store],
+  );
+  const transferSnapshot = useSyncExternalStore(
+    transferQueue.subscribe,
+    transferQueue.getSnapshot,
+    transferQueue.getSnapshot,
+  );
 
   quickLookOpenRef.current = quickLook.open;
   modalOpenRef.current = Boolean(
@@ -135,8 +175,22 @@ export function App({ store }: { store: WorkbenchStore }) {
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      for (const timer of settledTimersRef.current.values()) clearTimeout(timer);
+      settledTimersRef.current.clear();
+      tokenCache.dispose();
     };
-  }, []);
+  }, [tokenCache]);
+
+  // Warn before closing tab while uploads are active or queued
+  useEffect(() => {
+    if (transferSnapshot.activeAndQueuedCount === 0) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [transferSnapshot.activeAndQueuedCount]);
 
   // Hydrate direct ?view or ?edit deep-link boots once parent directory loads
   useEffect(() => {
@@ -214,6 +268,18 @@ export function App({ store }: { store: WorkbenchStore }) {
     () => visibleEntries.filter((e) => state.selection.selectedNames.has(e.name)),
     [visibleEntries, state.selection.selectedNames],
   );
+
+  // ADR-0003: Debounced ?tokengen pre-minting on selection changes when authenticated
+  useEffect(() => {
+    if (prevAuthUserRef.current !== state.directory.user) {
+      prevAuthUserRef.current = state.directory.user;
+      tokenCache.invalidate();
+    }
+    tokenCache.schedulePrefetch(state.directory.href, selectedEntries, {
+      auth: state.directory.auth,
+      user: state.directory.user,
+    });
+  }, [selectedEntries, state.directory.auth, state.directory.href, state.directory.user, tokenCache]);
 
   const openEntry = useCallback(
     (entry: Entry) => {
@@ -320,6 +386,93 @@ export function App({ store }: { store: WorkbenchStore }) {
       setPasteBusy(false);
     }
   }, [askConflictDecision, pasteBusy, showNotice, store]);
+
+  const enqueueUploadBatch = useCallback(
+    async (destDir: string, files: readonly UploadFileInput[], emptyDirs: readonly string[] = []) => {
+      if (files.length === 0 && emptyDirs.length === 0) return;
+      store.setErrorBanner(null);
+      try {
+        const plan = await prepareUploadPlan({
+          client: store.client,
+          destDir,
+          files,
+          emptyDirs,
+          resolveConflict: askConflictDecision,
+        });
+        for (const relDir of plan.emptyDirs) {
+          await store.client.createDirectory(joinDirAndName(destDir, relDir));
+        }
+        if (plan.emptyDirs.length > 0 && plan.files.length === 0) {
+          store.clearTreeCache();
+          if (store.getState().directory.href === normalizeDirPath(destDir)) {
+            await store.refresh();
+          }
+        }
+        if (plan.files.length > 0) {
+          transferQueue.enqueue(
+            plan.files.map((item) => ({
+              file: item.file,
+              destDir,
+              relativePath: item.relativePath,
+            })),
+          );
+        } else if (plan.skippedCount > 0) {
+          showNotice(`Skipped ${plan.skippedCount} conflicting ${plan.skippedCount === 1 ? "item" : "items"}`);
+        }
+      } catch (err) {
+        if (!(err instanceof ConflictCancelledError)) {
+          store.setErrorBanner(formatDufsErrorMessage(err));
+        }
+      }
+    },
+    [askConflictDecision, showNotice, store, transferQueue],
+  );
+
+  const handleDropOnDir = useCallback(
+    async (e: React.DragEvent, destDir: string, opts?: { isCanvasBackground?: boolean }) => {
+      if (hasInternalDragType(e.dataTransfer)) {
+        const rawPayload = e.dataTransfer.getData(DUFS_DRAG_MIME);
+        const normDest = normalizeDirPath(destDir);
+        if (opts?.isCanvasBackground && normDest === store.getState().directory.href) {
+          return;
+        }
+        store.setErrorBanner(null);
+        try {
+          const result = await executeInternalDrop({
+            client: store.client,
+            rawPayload,
+            destDir: normDest,
+            copyModifier: e.ctrlKey || e.altKey,
+            sourceEntriesLookup: store.getState().directory.paths,
+            resolveConflict: askConflictDecision,
+          });
+          if (!result.handled || result.noOp) return;
+          store.clearTreeCache();
+          await store.refresh();
+          showNotice(
+            `${result.mode === "cut" ? "Moved" : "Copied"} ${result.completed} ${result.completed === 1 ? "item" : "items"}` +
+              (result.skipped > 0 ? ` (${result.skipped} skipped)` : ""),
+          );
+        } catch (err) {
+          if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
+            store.clearTreeCache();
+            await store.refresh();
+          }
+          if (!(err instanceof ConflictCancelledError)) {
+            store.setErrorBanner(formatDufsErrorMessage(err));
+          }
+        }
+        return;
+      }
+
+      const collected = await collectDroppedFiles(e.dataTransfer);
+      if (collected.files.length === 0 && collected.emptyDirs.length === 0) {
+        return;
+      }
+      await enqueueUploadBatch(destDir, collected.files, collected.emptyDirs);
+    },
+    [askConflictDecision, enqueueUploadBatch, showNotice, store],
+  );
 
   const startRenameEntry = useCallback(
     (entry: Entry | undefined) => {
@@ -805,7 +958,12 @@ export function App({ store }: { store: WorkbenchStore }) {
           </button>
         </div>
 
-        <LocationBar store={store} editing={locationEditing} setEditing={setLocationEditing} />
+        <LocationBar
+          store={store}
+          editing={locationEditing}
+          setEditing={setLocationEditing}
+          onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)}
+        />
 
         <div className="wb-filter-pill">
           <Filter size={12} color="var(--ink-muted)" style={{ flexShrink: 0 }} />
@@ -891,10 +1049,34 @@ export function App({ store }: { store: WorkbenchStore }) {
             <FilePlus size={13} />
             <span>New File</span>
           </button>
-          <button type="button" className="wb-btn" disabled title="Upload (Ticket 05)">
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="upload-btn"
+            disabled={!canUpload}
+            title={canUpload ? "Upload files to current directory" : "Uploads are disabled for this directory"}
+            onClick={() => uploadInputRef.current?.click()}
+          >
             <Upload size={13} />
             <span>Upload</span>
           </button>
+          <input
+            ref={uploadInputRef}
+            type="file"
+            multiple
+            data-testid="upload-file-input"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              if (picked.length > 0) {
+                void enqueueUploadBatch(
+                  store.getState().directory.href,
+                  picked.map((file) => ({ file, relativePath: file.name })),
+                );
+              }
+            }}
+          />
           <button
             type="button"
             className="wb-btn"
@@ -1014,7 +1196,7 @@ export function App({ store }: { store: WorkbenchStore }) {
 
       {/* Main Three-Zone Workbench */}
       <div className="wb-body">
-        <Sidebar store={store} />
+        <Sidebar store={store} onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)} />
         <DirectoryPane
           store={store}
           scrollRef={scrollRef}
@@ -1023,6 +1205,8 @@ export function App({ store }: { store: WorkbenchStore }) {
           onCommitRename={handleCommitRename}
           onCancelRename={() => setRenamingName(null)}
           onRevealEntry={revealSearchEntry}
+          tokenCache={tokenCache}
+          onDropOnDir={(e, destDir, opts) => void handleDropOnDir(e, destDir, opts)}
           onContextMenuEntry={(e, entry) => {
             e.preventDefault();
             e.stopPropagation();
@@ -1131,6 +1315,8 @@ export function App({ store }: { store: WorkbenchStore }) {
           onClose={() => setSearchModalOpen(false)}
         />
       )}
+
+      <TransferDrawer queue={transferQueue} />
 
       {/* Status Strip */}
       <footer className="wb-status" data-testid="status-strip">

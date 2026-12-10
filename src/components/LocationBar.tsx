@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronRight, Pin } from "lucide-react";
 import { normalizeDirPath } from "../api/dufsClient";
+import { hasInternalDragType } from "../dnd/useEntryDragDrop";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 
 interface LocationBarProps {
   store: WorkbenchStore;
   editing: boolean;
   setEditing: (editing: boolean) => void;
+  onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
 }
 
 export function resolveEnteredPath(currentDir: string, rawInput: string): string {
@@ -17,9 +19,10 @@ export function resolveEnteredPath(currentDir: string, rawInput: string): string
   return normalizeDirPath(`${base}/${trimmed}`);
 }
 
-export function LocationBar({ store, editing, setEditing }: LocationBarProps) {
+export function LocationBar({ store, editing, setEditing, onDropOnDir }: LocationBarProps) {
   const state = useWorkbenchState(store);
   const [draft, setDraft] = useState(state.directory.href);
+  const [dragOverDir, setDragOverDir] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -87,7 +90,27 @@ export function LocationBar({ store, editing, setEditing }: LocationBarProps) {
               className="wb-crumb"
               data-current={isCurrent}
               data-breadcrumb-dir={target}
+              data-drop-target={dragOverDir === target ? "true" : undefined}
               onClick={() => void store.navigateTo(target)}
+              onDragOver={(e) => {
+                if (!onDropOnDir) return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = hasInternalDragType(e.dataTransfer) ? (e.ctrlKey || e.altKey ? "copy" : "move") : "copy";
+                if (dragOverDir !== target) setDragOverDir(target);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverDir === target) {
+                  setDragOverDir(null);
+                }
+              }}
+              onDrop={(e) => {
+                if (!onDropOnDir) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setDragOverDir(null);
+                onDropOnDir(e, target);
+              }}
             >
               {label}
             </button>

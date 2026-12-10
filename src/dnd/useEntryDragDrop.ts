@@ -1,0 +1,353 @@
+import {
+  DufsClient,
+  isDirEntry,
+  joinDirAndName,
+  normalizeDirPath,
+  splitParentAndName,
+  type Entry,
+  type PathType,
+} from "../api/dufsClient";
+import { buildSignedEntryUrl } from "../auth/tokenLinks";
+import type { ConflictDecision, ConflictPrompt } from "../operations/ConflictResolver";
+import { canMoveEntry, executeBatchPaste, formatDeniedReason } from "../operations/fileOps";
+import type { TokenCache } from "./tokenCache";
+
+export const DUFS_DRAG_MIME = "application/x-dufs-entries";
+
+export interface DragEntryRef {
+  name: string;
+  path_type: PathType;
+}
+
+export interface DragEntriesPayload {
+  sourceDir: string;
+  entries: DragEntryRef[];
+}
+
+export interface DragOutPayloads {
+  internalJson: string;
+  uriList: string;
+  downloadUrl: string | null;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  txt: "text/plain",
+  log: "text/plain",
+  md: "text/markdown",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  json: "application/json",
+  jsonl: "application/x-ndjson",
+  html: "text/html",
+  htm: "text/html",
+  css: "text/css",
+  js: "application/javascript",
+  ts: "text/plain",
+  tsx: "text/plain",
+  py: "text/x-python",
+  rs: "text/plain",
+  yaml: "text/yaml",
+  yml: "text/yaml",
+  toml: "text/plain",
+  xml: "application/xml",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  pdf: "application/pdf",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  zip: "application/zip",
+};
+
+export function guessDownloadMime(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "application/octet-stream";
+  const ext = name.slice(dot + 1).toLowerCase();
+  return MIME_BY_EXT[ext] ?? "application/octet-stream";
+}
+
+export function buildEntryDownloadUrl(opts: {
+  client: DufsClient;
+  origin: string;
+  dirHref: string;
+  entry: Pick<Entry, "path_type" | "name">;
+  allowArchive: boolean;
+  tokenCache?: TokenCache | null;
+}): string | null {
+  const isDir = isDirEntry(opts.entry);
+  if (isDir && !opts.allowArchive) return null;
+
+  const entryPath = joinDirAndName(opts.dirHref, opts.entry.name);
+  const cachedToken = opts.tokenCache?.getCachedToken(entryPath, isDir) ?? null;
+  if (cachedToken) {
+    return buildSignedEntryUrl(opts.client, opts.dirHref, opts.entry, cachedToken, opts.origin);
+  }
+  const relUrl = opts.client.entryUrl(opts.dirHref, opts.entry.name, isDir);
+  return `${opts.origin}${relUrl}${isDir ? "?zip" : ""}`;
+}
+
+export function buildDragOutData(opts: {
+  client: DufsClient;
+  origin: string;
+  dirHref: string;
+  entries: readonly Entry[];
+  allowArchive: boolean;
+  tokenCache?: TokenCache | null;
+}): DragOutPayloads {
+  const dirHref = normalizeDirPath(opts.dirHref);
+  const payload: DragEntriesPayload = {
+    sourceDir: dirHref,
+    entries: opts.entries.map((e) => ({ name: e.name, path_type: e.path_type })),
+  };
+  const internalJson = JSON.stringify(payload);
+
+  const urls: string[] = [];
+  for (const entry of opts.entries) {
+    const url = buildEntryDownloadUrl({
+      client: opts.client,
+      origin: opts.origin,
+      dirHref,
+      entry,
+      allowArchive: opts.allowArchive,
+      tokenCache: opts.tokenCache,
+    });
+    if (url) urls.push(url);
+  }
+
+  let downloadUrl: string | null = null;
+  if (opts.entries.length === 1 && urls.length === 1) {
+    const single = opts.entries[0];
+    const isDir = isDirEntry(single);
+    const baseName = splitParentAndName(single.name).name || single.name;
+    const rawFileName = isDir ? `${baseName}.zip` : baseName;
+    // Chromium splits DownloadURL on the first two ':' delimiters (<mime>:<filename>:<url>)
+    const safeName = rawFileName.replace(/:/g, "_");
+    const mime = isDir ? "application/zip" : guessDownloadMime(baseName);
+    downloadUrl = `${mime}:${safeName}:${urls[0]}`;
+  }
+
+  return {
+    internalJson,
+    uriList: urls.join("\n"),
+    downloadUrl,
+  };
+}
+
+export function applyEntryDragStart(
+  e: React.DragEvent,
+  opts: {
+    client: DufsClient;
+    dirHref: string;
+    entries: readonly Entry[];
+    allowArchive: boolean;
+    tokenCache?: TokenCache | null;
+  },
+): void {
+  if (!e.dataTransfer || opts.entries.length === 0) return;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const data = buildDragOutData({
+    client: opts.client,
+    origin,
+    dirHref: opts.dirHref,
+    entries: opts.entries,
+    allowArchive: opts.allowArchive,
+    tokenCache: opts.tokenCache,
+  });
+
+  e.dataTransfer.effectAllowed = "copyMove";
+  e.dataTransfer.setData(DUFS_DRAG_MIME, data.internalJson);
+  if (data.uriList) {
+    e.dataTransfer.setData("text/uri-list", data.uriList);
+    e.dataTransfer.setData("text/plain", data.uriList);
+  }
+  if (data.downloadUrl) {
+    e.dataTransfer.setData("DownloadURL", data.downloadUrl);
+  }
+}
+
+export function hasInternalDragType(dataTransfer: Pick<DataTransfer, "types"> | null | undefined): boolean {
+  if (!dataTransfer?.types) return false;
+  return Array.from(dataTransfer.types).includes(DUFS_DRAG_MIME);
+}
+
+export function readAllDirectoryEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
+  return new Promise((resolve, reject) => {
+    const out: FileSystemEntry[] = [];
+    const step = () => {
+      reader.readEntries(
+        (batch) => {
+          if (batch.length === 0) {
+            resolve(out);
+            return;
+          }
+          out.push(...batch);
+          step();
+        },
+        (err) => reject(err),
+      );
+    };
+    step();
+  });
+}
+
+function readEntryFile(entry: FileSystemFileEntry): Promise<File> {
+  return new Promise((resolve, reject) => {
+    entry.file(resolve, reject);
+  });
+}
+
+export interface DroppedFileItem {
+  file: File;
+  relativePath: string;
+}
+
+export interface CollectedDropFiles {
+  files: DroppedFileItem[];
+  emptyDirs: string[];
+}
+
+async function traverseFileSystemEntry(
+  entry: FileSystemEntry,
+  parentRel: string,
+  out: CollectedDropFiles,
+): Promise<void> {
+  const relPath = parentRel ? `${parentRel}/${entry.name}` : entry.name;
+  if (entry.isFile) {
+    const file = await readEntryFile(entry as FileSystemFileEntry);
+    out.files.push({ file, relativePath: relPath });
+    return;
+  }
+  if (entry.isDirectory) {
+    const dirEntry = entry as FileSystemDirectoryEntry;
+    const children = await readAllDirectoryEntries(dirEntry.createReader());
+    if (children.length === 0) {
+      out.emptyDirs.push(relPath);
+      return;
+    }
+    for (const child of children) {
+      await traverseFileSystemEntry(child, relPath, out);
+    }
+  }
+}
+
+export async function collectDroppedFiles(dataTransfer: DataTransfer | null | undefined): Promise<CollectedDropFiles> {
+  const out: CollectedDropFiles = { files: [], emptyDirs: [] };
+  if (!dataTransfer || hasInternalDragType(dataTransfer)) {
+    return out;
+  }
+
+  const fsEntries: FileSystemEntry[] = [];
+  const items = Array.from(dataTransfer.items ?? []);
+  const fallbackFiles = Array.from(dataTransfer.files ?? []);
+  for (const item of items) {
+    if (typeof item.webkitGetAsEntry === "function") {
+      const entry = item.webkitGetAsEntry();
+      if (entry) fsEntries.push(entry);
+    }
+  }
+
+  if (fsEntries.length > 0) {
+    for (const entry of fsEntries) {
+      await traverseFileSystemEntry(entry, "", out);
+    }
+    return out;
+  }
+
+  // Fallback for synthetic DataTransfer / browsers without webkitGetAsEntry
+  for (const file of fallbackFiles) {
+    out.files.push({ file, relativePath: file.name });
+  }
+  return out;
+}
+
+export function parseInternalDragPayload(rawJson: string): DragEntriesPayload | null {
+  if (!rawJson) return null;
+  try {
+    const parsed = JSON.parse(rawJson) as Partial<DragEntriesPayload>;
+    if (!parsed || typeof parsed.sourceDir !== "string" || !Array.isArray(parsed.entries)) {
+      return null;
+    }
+    const entries: DragEntryRef[] = parsed.entries.filter(
+      (item): item is DragEntryRef =>
+        Boolean(item) && typeof item.name === "string" && typeof item.path_type === "string",
+    );
+    if (entries.length === 0) return null;
+    return {
+      sourceDir: normalizeDirPath(parsed.sourceDir),
+      entries,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function executeInternalDrop(opts: {
+  client: DufsClient;
+  rawPayload: string;
+  destDir: string;
+  copyModifier: boolean;
+  sourceEntriesLookup?: readonly Entry[];
+  resolveConflict: (prompt: ConflictPrompt) => Promise<ConflictDecision>;
+}): Promise<{ handled: boolean; noOp: boolean; completed: number; skipped: number; mode: "cut" | "copy" }> {
+  const parsed = parseInternalDragPayload(opts.rawPayload);
+  if (!parsed) {
+    return { handled: false, noOp: true, completed: 0, skipped: 0, mode: "cut" };
+  }
+
+  const mode: "cut" | "copy" = opts.copyModifier ? "copy" : "cut";
+  const destDir = normalizeDirPath(opts.destDir);
+
+  if (mode === "cut" && parsed.sourceDir === destDir) {
+    return { handled: true, noOp: true, completed: 0, skipped: 0, mode };
+  }
+
+  const lookupMap = new Map<string, Entry>();
+  for (const e of opts.sourceEntriesLookup ?? []) {
+    lookupMap.set(e.name, e);
+  }
+
+  const resolvedEntries: Entry[] = parsed.entries.map((ref) => {
+    const found = lookupMap.get(ref.name);
+    if (found) return found;
+    return {
+      path_type: ref.path_type,
+      name: ref.name,
+      mtime: 0,
+      size: 0,
+      etag: null,
+      allow_upload: true,
+      allow_delete: true,
+      readonly_descendant: false,
+    };
+  });
+
+  if (mode === "cut") {
+    const blocker = resolvedEntries.find((e) => !canMoveEntry(e));
+    if (blocker) {
+      throw new Error(`Cannot move "${blocker.name}": ${formatDeniedReason(blocker, "move")}.`);
+    }
+  }
+
+  const summary = await executeBatchPaste({
+    client: opts.client,
+    mode,
+    sourceDir: parsed.sourceDir,
+    entries: resolvedEntries,
+    destDir,
+    resolveConflict: opts.resolveConflict,
+  });
+
+  return {
+    handled: true,
+    noOp: false,
+    completed: summary.completed,
+    skipped: summary.skipped,
+    mode,
+  };
+}

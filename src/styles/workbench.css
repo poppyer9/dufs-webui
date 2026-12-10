@@ -1032,3 +1032,104 @@ textarea.wb-editor {
 .wb-search-hit-row:hover {
   background: var(--bg-hover);
 }
+
+/* Ticket 05: Unified Drag-and-Drop highlights & Persistent Transfer Drawer */
+
+[data-drop-target="true"] {
+  background: var(--bg-selected) !important;
+  outline: 1px dashed var(--border-focus);
+  outline-offset: -1px;
+}
+
+.wb-scroll-area[data-upload-dropzone="true"] {
+  outline: 2px dashed var(--border-focus);
+  outline-offset: -4px;
+  background: color-mix(in srgb, var(--bg-selected) 40%, transparent);
+}
+
+.wb-transfer-drawer {
+  position: fixed;
+  right: 16px;
+  bottom: 34px;
+  z-index: 35;
+  width: min(390px, calc(100vw - 32px));
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-transfer-header {
+  height: 34px;
+  padding: 0 10px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.wb-transfer-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-transfer-row {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wb-transfer-row:last-child {
+  border-bottom: none;
+}
+
+.wb-transfer-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-transfer-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  overflow: hidden;
+}
+
+.wb-transfer-progress-fill {
+  height: 100%;
+  background: var(--accent-blue);
+  transition: width 120ms linear;
+}
+
+.wb-transfer-progress-fill[data-status="completed"] {
+  background: #3fb950;
+}
+
+.wb-transfer-progress-fill[data-status="failed"] {
+  background: var(--accent-danger);
+}
+
+.wb-transfer-progress-fill[data-status="paused"] {
+  background: var(--accent-amber);
+}
+
+.wb-transfer-row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+}
