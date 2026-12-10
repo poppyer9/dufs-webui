@@ -335,16 +335,27 @@ function detectCharset(contentType: string | null): string {
   return match?.[1]?.trim().toLowerCase() || "utf-8";
 }
 
+function detectUtf16Bom(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  }
+  return null;
+}
+
 function decodeBytesWithFallback(bytes: Uint8Array, charset = "utf-8"): string {
+  const bomCharset = detectUtf16Bom(bytes);
+  const targetCharset = charset === "utf-8" && bomCharset ? bomCharset : charset;
   try {
-    return new TextDecoder(charset).decode(bytes);
+    return new TextDecoder(targetCharset).decode(bytes);
   } catch {
     return new TextDecoder("utf-8").decode(bytes);
   }
 }
 
 function looksBinary(bytes: Uint8Array): boolean {
-  const sampleLen = Math.min(bytes.length, 4096);
+  if (detectUtf16Bom(bytes) !== null) return false;
+  const sampleLen = Math.min(bytes.length, 1024);
   let suspicious = 0;
   for (let i = 0; i < sampleLen; i++) {
     const b = bytes[i];
@@ -420,8 +431,16 @@ export class DufsClient {
     return normalizeDirectoryPayload(payload);
   }
 
-  async statEntry(entryPath: string, signal?: AbortSignal): Promise<IndexPayload> {
-    return this.getJson<IndexPayload>(`${buildAbsolutePathUrl(this.uriPrefix, entryPath)}?json`, signal);
+  async statEntry(
+    entryPath: string,
+    parentPerms: Pick<IndexPayload, "allow_upload" | "allow_delete"> = {
+      allow_upload: false,
+      allow_delete: false,
+    },
+    signal?: AbortSignal,
+  ): Promise<Entry> {
+    const raw = await this.getJson<RawPathItem>(`${buildAbsolutePathUrl(this.uriPrefix, entryPath)}?json`, signal);
+    return normalizeEntry(raw, parentPerms);
   }
 
   async fetchPreviewSlice(entryPath: string, req: PreviewSliceRequest): Promise<PreviewSliceResponse> {

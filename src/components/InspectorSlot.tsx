@@ -1,18 +1,98 @@
-import { Download, FileText, Folder } from "lucide-react";
-import { isDirEntry } from "../api/dufsClient";
+import { useEffect, useState } from "react";
+import { Download, FileText, Folder, Maximize2 } from "lucide-react";
+import { isDirEntry, joinDirAndName, type Entry } from "../api/dufsClient";
 import { startHorizontalResize } from "../lib/dragResize";
-import { formatBytes, formatEntryKind, formatEntrySize, formatTimestamp } from "../lib/format";
+import { formatBytes } from "../lib/format";
+import { InspectorBody } from "../preview/InspectorBody";
+import { SLICE_BYTES, type PreviewEngine } from "../preview/PreviewEngine";
+import { MarkdownPreview } from "../preview/StructuredViews";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 import { EntryIcon } from "./EntryIcon";
 
-export function InspectorSlot({ store }: { store: WorkbenchStore }) {
+export interface InspectorSlotProps {
+  store: WorkbenchStore;
+  engine: PreviewEngine;
+  onOpenQuickLook: (entryName: string) => void;
+  onOpenEdit: (entry: Entry) => void;
+}
+
+export function InspectorSlot({ store, engine, onOpenQuickLook, onOpenEdit }: InspectorSlotProps) {
   const state = useWorkbenchState(store);
+  const [readmeContent, setReadmeContent] = useState<string | null>(null);
+  const [readmeName, setReadmeName] = useState<string | null>(null);
+  const [confirmBatchDownload, setConfirmBatchDownload] = useState(false);
+
+  const visibleSource = state.searchResults ?? state.directory.paths;
+  const selectedEntries = visibleSource.filter((e) => state.selection.selectedNames.has(e.name));
+
+  const readmeEntry = state.directory.paths.find(
+    (e) => !isDirEntry(e) && e.name.toLowerCase() === "readme.md",
+  );
+  const readmePath = readmeEntry ? joinDirAndName(state.directory.href, readmeEntry.name) : null;
+
+  useEffect(() => {
+    setConfirmBatchDownload(false);
+  }, [state.selection.selectedNames, state.directory.href]);
+
+  useEffect(() => {
+    if (!state.inspectorOpen || selectedEntries.length > 0 || !readmeEntry || !readmePath) {
+      setReadmeContent(null);
+      setReadmeName(null);
+      return;
+    }
+    if (readmeEntry.size === 0) {
+      setReadmeContent("");
+      setReadmeName(readmeEntry.name);
+      return;
+    }
+    const ac = new AbortController();
+    void store.client
+      .fetchPreviewSlice(readmePath, {
+        mode: "head",
+        length: SLICE_BYTES,
+        totalSize: readmeEntry.size,
+        signal: ac.signal,
+      })
+      .then((res) => {
+        if (!ac.signal.aborted && !res.isBinary) {
+          setReadmeContent(res.text);
+          setReadmeName(readmeEntry.name);
+        }
+      })
+      .catch(() => {
+        // Ignore abort / preview fetch failures in idle README slot
+      });
+    return () => ac.abort();
+  }, [
+    state.inspectorOpen,
+    selectedEntries.length,
+    readmeEntry?.mtime,
+    readmeEntry?.size,
+    readmePath,
+    store.client,
+  ]);
+
   if (!state.inspectorOpen) return null;
 
-  const selectedEntries = state.directory.paths.filter((e) => state.selection.selectedNames.has(e.name));
   const dirCount = state.directory.paths.filter(isDirEntry).length;
   const fileCount = state.directory.paths.length - dirCount;
   const totalBytes = state.directory.paths.reduce((acc, e) => acc + (isDirEntry(e) ? 0 : e.size), 0);
+  const zipHref = `${store.client.dirUrl(state.directory.href)}?zip`;
+
+  const triggerDownloads = (entries: Entry[]) => {
+    for (const item of entries) {
+      const isDir = isDirEntry(item);
+      if (isDir && !state.directory.allow_archive) continue;
+      const url = store.client.entryUrl(state.directory.href, item.name, isDir);
+      const a = document.createElement("a");
+      a.href = isDir ? `${url}?zip` : url;
+      if (!isDir) a.download = item.name;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  };
 
   return (
     <>
@@ -23,22 +103,22 @@ export function InspectorSlot({ store }: { store: WorkbenchStore }) {
       />
       <aside className="wb-inspector" data-testid="inspector" style={{ width: state.inspectorWidth }}>
         {selectedEntries.length === 0 && (
-          <div>
-            <div
-              style={{
-                padding: "10px 12px",
-                background: "var(--bg-elevated)",
-                borderBottom: "1px solid var(--border-hairline)",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <Folder size={15} color="var(--accent-folder)" />
-              <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {state.directory.href}
+          <div className="wb-inspector-body-wrap">
+            <div className="wb-inspector-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <Folder size={15} color="var(--accent-folder)" />
+                <div className="wb-inspector-title" title={state.directory.href}>
+                  {state.directory.href}
+                </div>
               </div>
+              {state.directory.allow_archive && (
+                <a className="wb-btn" style={{ height: 22, fontSize: 11 }} href={zipHref}>
+                  <Download size={11} />
+                  .zip
+                </a>
+              )}
             </div>
+
             <div className="wb-meta-grid">
               <div className="wb-meta-key">Folders</div>
               <div className="wb-meta-val tabular">{dirCount}</div>
@@ -55,83 +135,45 @@ export function InspectorSlot({ store }: { store: WorkbenchStore }) {
                     : "read-only"}
               </div>
             </div>
-            <div style={{ padding: 12, color: "var(--ink-secondary)", fontSize: 12 }}>
-              Select an entry to inspect metadata and preview contents.
-            </div>
+
+            {readmeContent !== null ? (
+              <div className="wb-readme-section">
+                <div className="wb-section-title" style={{ padding: "8px 12px 4px", borderBottom: "1px solid var(--border-subtle)" }}>
+                  {readmeName ?? "README.md"}
+                </div>
+                <div style={{ padding: 12 }}>
+                  <MarkdownPreview markdown={readmeContent} testId="inspector-readme" />
+                </div>
+              </div>
+            ) : (
+              <div style={{ padding: 12, color: "var(--ink-secondary)", fontSize: 12, lineHeight: 1.6 }}>
+                <div>Select an entry to preview contents and metadata.</div>
+                <div style={{ marginTop: 6, color: "var(--ink-muted)", fontSize: 11.5 }}>
+                  Space: Quick Look · ↑↓: Step · /: Filter · Alt+L: Location
+                </div>
+              </div>
+            )}
           </div>
         )}
 
         {selectedEntries.length === 1 && (
-          <div>
-            {(() => {
-              const entry = selectedEntries[0];
-              const isDir = isDirEntry(entry);
-              const url = store.client.entryUrl(state.directory.href, entry.name, isDir);
-              return (
-                <>
-                  <div
-                    style={{
-                      padding: "10px 12px",
-                      background: "var(--bg-elevated)",
-                      borderBottom: "1px solid var(--border-hairline)",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
-                    <EntryIcon entry={entry} size={15} />
-                    <div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {entry.name}
-                    </div>
-                  </div>
-                  <div className="wb-meta-grid">
-                    <div className="wb-meta-key">Kind</div>
-                    <div className="wb-meta-val">{formatEntryKind(entry)}</div>
-                    <div className="wb-meta-key">Size</div>
-                    <div className="wb-meta-val mono tabular">{formatEntrySize(entry)}</div>
-                    <div className="wb-meta-key">Modified</div>
-                    <div className="wb-meta-val mono tabular">{formatTimestamp(entry.mtime)}</div>
-                    <div className="wb-meta-key">Permissions</div>
-                    <div className="wb-meta-val">
-                      {entry.allow_upload && entry.allow_delete
-                        ? "read-write"
-                        : entry.allow_upload
-                          ? "upload-only"
-                          : "read-only"}
-                    </div>
-                  </div>
-                  <div style={{ padding: 12, display: "flex", gap: 8 }}>
-                    {(!isDir || state.directory.allow_archive) && (
-                      <a
-                        className="wb-btn"
-                        href={isDir ? `${url}?zip` : url}
-                        download={isDir ? undefined : entry.name}
-                      >
-                        <Download size={13} />
-                        {isDir ? "Download .zip" : "Download"}
-                      </a>
-                    )}
-                  </div>
-                </>
-              );
-            })()}
-          </div>
+          <InspectorBody
+            store={store}
+            engine={engine}
+            entry={selectedEntries[0]}
+            inQuickLook={false}
+            onOpenQuickLook={() => onOpenQuickLook(selectedEntries[0].name)}
+            onOpenEdit={onOpenEdit}
+          />
         )}
 
         {selectedEntries.length > 1 && (
-          <div>
-            <div
-              style={{
-                padding: "10px 12px",
-                background: "var(--bg-elevated)",
-                borderBottom: "1px solid var(--border-hairline)",
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <FileText size={15} color="var(--accent-blue)" />
-              <div style={{ fontWeight: 600, fontSize: 13 }}>{selectedEntries.length} selected</div>
+          <div className="wb-inspector-body-wrap">
+            <div className="wb-inspector-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <FileText size={15} color="var(--accent-blue)" />
+                <div className="wb-inspector-title">{selectedEntries.length} selected</div>
+              </div>
             </div>
             <div className="wb-meta-grid">
               <div className="wb-meta-key">Total size</div>
@@ -139,8 +181,55 @@ export function InspectorSlot({ store }: { store: WorkbenchStore }) {
                 {formatBytes(selectedEntries.reduce((acc, e) => acc + (isDirEntry(e) ? 0 : e.size), 0))}
               </div>
             </div>
-            <div style={{ padding: "8px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
-              {selectedEntries.slice(0, 50).map((entry) => (
+            <div className="wb-inspector-actions">
+              <button
+                type="button"
+                className="wb-btn"
+                data-active="true"
+                data-testid="inspector-quick-look-subset-btn"
+                onClick={() => onOpenQuickLook(selectedEntries[0].name)}
+              >
+                <Maximize2 size={12} />
+                <span>Quick Look ({selectedEntries.length})</span>
+              </button>
+              <button
+                type="button"
+                className="wb-btn"
+                data-testid="inspector-batch-download-btn"
+                onClick={() => {
+                  if (selectedEntries.length > 10) {
+                    setConfirmBatchDownload(true);
+                  } else {
+                    triggerDownloads(selectedEntries);
+                  }
+                }}
+              >
+                <Download size={12} />
+                <span>Download ({selectedEntries.length})</span>
+              </button>
+            </div>
+            {confirmBatchDownload && (
+              <div className="wb-banner wb-banner-info">
+                <span>Download {selectedEntries.length} items?</span>
+                <div className="wb-toolbar-group">
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    onClick={() => {
+                      setConfirmBatchDownload(false);
+                      triggerDownloads(selectedEntries);
+                    }}
+                  >
+                    Confirm
+                  </button>
+                  <button type="button" className="wb-btn" onClick={() => setConfirmBatchDownload(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+            <div style={{ padding: "8px 12px", display: "flex", flexDirection: "column", gap: 4, overflowY: "auto" }}>
+              {selectedEntries.slice(0, 80).map((entry) => (
                 <div key={entry.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
                   <EntryIcon entry={entry} size={13} />
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.name}</span>

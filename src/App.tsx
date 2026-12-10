@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUp,
@@ -23,6 +23,9 @@ import { DirectoryPane } from "./components/DirectoryPane";
 import { InspectorSlot } from "./components/InspectorSlot";
 import { LocationBar } from "./components/LocationBar";
 import { Sidebar } from "./components/Sidebar";
+import { classifyEntryPreview, isEditableCandidate } from "./preview/fileClassify";
+import { PreviewEngine } from "./preview/PreviewEngine";
+import { QuickLookModal } from "./preview/QuickLookModal";
 import { useWorkbenchState, type WorkbenchStore } from "./state/workbenchStore";
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -33,9 +36,31 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function App({ store }: { store: WorkbenchStore }) {
   const state = useWorkbenchState(store);
+  const previewEngine = useMemo(() => new PreviewEngine(store.client), [store]);
   const [locationEditing, setLocationEditing] = useState(false);
+  const [quickLook, setQuickLook] = useState<{ open: boolean; activeName: string | null; editing: boolean }>({
+    open: false,
+    activeName: null,
+    editing: false,
+  });
   const filterRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const quickLookOpenRef = useRef(false);
+  quickLookOpenRef.current = quickLook.open;
+
+  // Hydrate direct ?view or ?edit deep-link boots once parent directory loads
+  useEffect(() => {
+    const pending = state.pendingEntryOpen;
+    if (!pending || state.loading) return;
+    const match = state.directory.paths.find((item) => item.name === pending.targetName);
+    if (!match) return;
+    setQuickLook({
+      open: true,
+      activeName: match.name,
+      editing: pending.action === "edit",
+    });
+    store.setPendingEntryOpen(null);
+  }, [state.pendingEntryOpen, state.loading, state.directory.paths, store]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -78,7 +103,13 @@ export function App({ store }: { store: WorkbenchStore }) {
   const openEntry = (entry: Entry) => {
     if (isDirEntry(entry)) {
       void store.navigateTo(joinDirAndName(state.directory.href, entry.name));
+    } else {
+      setQuickLook({ open: true, activeName: entry.name, editing: false });
     }
+  };
+
+  const openQuickLookOn = (entryName: string, editing = false) => {
+    setQuickLook({ open: true, activeName: entryName, editing });
   };
 
   useEffect(() => {
@@ -122,6 +153,33 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
 
+      if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (quickLookOpenRef.current) return;
+        const cur = store.getState();
+        const visible = store.getVisibleEntries();
+        const targetName =
+          cur.selection.focusedName ??
+          (cur.selection.selectedNames.size > 0 ? [...cur.selection.selectedNames][0] : visible[0]?.name ?? null);
+        if (targetName) {
+          e.preventDefault();
+          openQuickLookOn(targetName, false);
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === "e" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (quickLookOpenRef.current) return;
+        const cur = store.getState();
+        const targetName =
+          cur.selection.focusedName ??
+          (cur.selection.selectedNames.size === 1 ? [...cur.selection.selectedNames][0] : null);
+        if (!targetName) return;
+        const targetEntry = store.getVisibleEntries().find((item) => item.name === targetName);
+        if (targetEntry && isEditableCandidate(targetEntry, classifyEntryPreview(targetEntry) === "unknown")) {
+          e.preventDefault();
+          openQuickLookOn(targetEntry.name, true);
+        }
+        return;
+      }
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         filterRef.current?.focus();
@@ -169,24 +227,29 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
       if (e.key === "Enter") {
-        const focusedName = state.selection.focusedName;
+        const cur = store.getState();
+        const focusedName = cur.selection.focusedName;
         if (!focusedName) return;
         const entry = store.getVisibleEntries().find((item) => item.name === focusedName);
         if (entry) {
           e.preventDefault();
-          openEntry(entry);
+          if (isDirEntry(entry)) {
+            void store.navigateTo(joinDirAndName(cur.directory.href, entry.name));
+          } else {
+            openQuickLookOn(entry.name, false);
+          }
         }
         return;
       }
       if (e.key === "Escape") {
-        if (state.filter) store.setFilter("");
+        if (store.getState().filter) store.setFilter("");
         else store.clearSelection();
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [store, state.selection.focusedName, state.filter]);
+  }, [store]);
 
   const visibleCount = store.getVisibleEntries().length;
   const selectedCount = state.selection.selectedNames.size;
@@ -348,8 +411,25 @@ export function App({ store }: { store: WorkbenchStore }) {
       <div className="wb-body">
         <Sidebar store={store} />
         <DirectoryPane store={store} scrollRef={scrollRef} onOpenEntry={openEntry} />
-        <InspectorSlot store={store} />
+        <InspectorSlot
+          store={store}
+          engine={previewEngine}
+          onOpenQuickLook={(name) => openQuickLookOn(name, false)}
+          onOpenEdit={(entry) => openQuickLookOn(entry.name, true)}
+        />
       </div>
+
+      {quickLook.open && quickLook.activeName && (
+        <QuickLookModal
+          store={store}
+          engine={previewEngine}
+          activeName={quickLook.activeName}
+          editing={quickLook.editing}
+          onChangeActiveName={(name) => setQuickLook((prev) => ({ ...prev, activeName: name }))}
+          onSetEditing={(editing) => setQuickLook((prev) => ({ ...prev, editing }))}
+          onClose={() => setQuickLook({ open: false, activeName: null, editing: false })}
+        />
+      )}
 
       {/* Status Strip */}
       <footer className="wb-status" data-testid="status-strip">

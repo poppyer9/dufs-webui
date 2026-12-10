@@ -660,6 +660,18 @@ export class WorkbenchStore {
   setTransferSummary(transferSummary: { activeCount: number; text: string } | null): void {
     this.emit({ transferSummary });
   }
+
+  updateEntryMetadata(updated: Entry): void {
+    const replaceIn = (list: Entry[]): Entry[] =>
+      list.map((item) => (item.name === updated.name ? updated : item));
+    this.emit({
+      directory: {
+        ...this.state.directory,
+        paths: replaceIn(this.state.directory.paths),
+      },
+      searchResults: this.state.searchResults ? replaceIn(this.state.searchResults) : null,
+    });
+  }
 }
 
 export function useWorkbenchState(store: WorkbenchStore): WorkbenchState {

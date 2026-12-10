@@ -212,6 +212,7 @@ export interface ChromeSession {
 
 const KEY_CODES: Record<string, { code: string; keyCode: number; text?: string }> = {
   Backspace: { code: "Backspace", keyCode: 8 },
+  Tab: { code: "Tab", keyCode: 9 },
   Enter: { code: "Enter", keyCode: 13, text: "\r" },
   Escape: { code: "Escape", keyCode: 27 },
   " ": { code: "Space", keyCode: 32 },
