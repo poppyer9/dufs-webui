@@ -646,8 +646,8 @@ export class DufsClient {
     );
   }
 
-  async checkAuth(login = false, signal?: AbortSignal): Promise<string> {
-    const url = `${buildDirUrl(this.uriPrefix, "/")}${login ? "?login" : ""}`;
+  async checkAuth(login = false, dirHref = "/", signal?: AbortSignal): Promise<string> {
+    const url = `${buildDirUrl(this.uriPrefix, dirHref)}${login ? "?login" : ""}`;
     const res = await assertOk(
       await this.transport.request(url, {
         method: "CHECKAUTH",

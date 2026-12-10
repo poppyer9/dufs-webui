@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
-import { isDirEntry, joinDirAndName, type Entry } from "../api/dufsClient";
+import { ArrowDown, ArrowUp, FolderOpen } from "lucide-react";
+import { isDirEntry, joinDirAndName, splitParentAndName, type Entry } from "../api/dufsClient";
 import { formatEntryKind, formatEntrySize, formatTimestamp, isImageFile } from "../lib/format";
 import { computeVirtualGridRange, computeVirtualRowRange, useScrollContainerMetrics } from "../lib/useVirtualRows";
+import { getRenameSelectionRange } from "../operations/fileOps";
 import { useWorkbenchState, type SortKey, type WorkbenchStore } from "../state/workbenchStore";
 import { EntryIcon } from "./EntryIcon";
 
@@ -53,16 +54,88 @@ function LazyThumb({ entry, url }: { entry: Entry; url: string }) {
   );
 }
 
+function InlineRenameInput({
+  entry,
+  onCommit,
+  onCancel,
+}: {
+  entry: Entry;
+  onCommit: (nextName: string) => Promise<void> | void;
+  onCancel: () => void;
+}) {
+  const { name: baseName } = splitParentAndName(`/${entry.name}`);
+  const [draft, setDraft] = useState(baseName);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const submittedRef = useRef(false);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    const [start, end] = getRenameSelectionRange(baseName, isDirEntry(entry));
+    input.setSelectionRange(start, end);
+  }, [baseName, entry]);
+
+  return (
+    <input
+      ref={inputRef}
+      className="wb-inline-rename"
+      data-testid="inline-rename-input"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onBlur={() => {
+        if (!submittedRef.current) onCancel();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          submittedRef.current = true;
+          onCancel();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          submittedRef.current = true;
+          void onCommit(draft);
+        }
+      }}
+    />
+  );
+}
+
 interface DirectoryPaneProps {
   store: WorkbenchStore;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   onOpenEntry?: (entry: Entry) => void;
+  renamingEntryName?: string | null;
+  onCommitRename?: (entry: Entry, nextName: string) => Promise<void> | void;
+  onCancelRename?: () => void;
+  onContextMenuEntry?: (e: React.MouseEvent, entry: Entry) => void;
+  onContextMenuCanvas?: (e: React.MouseEvent) => void;
+  onRevealEntry?: (entry: Entry) => void;
 }
 
-export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPaneProps) {
+export function DirectoryPane({
+  store,
+  scrollRef,
+  onOpenEntry,
+  renamingEntryName,
+  onCommitRename,
+  onCancelRename,
+  onContextMenuEntry,
+  onContextMenuCanvas,
+  onRevealEntry,
+}: DirectoryPaneProps) {
   const state = useWorkbenchState(store);
   const metrics = useScrollContainerMetrics(scrollRef);
   const visibleEntries = store.getVisibleEntries();
+  const isSearchMode = state.searchResults !== null;
+  const cutNames =
+    state.clipboard?.mode === "cut" && state.clipboard.sourceDir === state.directory.href
+      ? new Set(state.clipboard.entries.map((e) => e.name))
+      : null;
 
   const [marquee, setMarquee] = useState<{
     active: boolean;
@@ -247,11 +320,36 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
         </div>
       )}
 
+      {isSearchMode && (
+        <div className="wb-banner wb-banner-info" data-testid="search-results-banner">
+          <span>
+            Recursive search for <strong className="mono">&ldquo;{state.searchQuery}&rdquo;</strong> under{" "}
+            <span className="mono">{state.directory.href}</span> ({visibleEntries.length}{" "}
+            {visibleEntries.length === 1 ? "match" : "matches"})
+          </span>
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="clear-search-btn"
+            style={{ height: 22 }}
+            onClick={() => store.setSearchState(null, null)}
+          >
+            Clear search
+          </button>
+        </div>
+      )}
+
       <div
         ref={scrollRef}
         className="wb-scroll-area"
         data-testid="directory-scroll"
         onMouseDown={startMarquee}
+        onContextMenu={(e) => {
+          const targetEl = e.target as HTMLElement;
+          if (!targetEl.closest("[data-entry-name]")) {
+            onContextMenuCanvas?.(e);
+          }
+        }}
       >
         {state.viewMode === "details" ? (
           <>
@@ -284,6 +382,8 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
                   const entryUrl = store.client.entryUrl(state.directory.href, entry.name, isDir);
                   const selected = state.selection.selectedNames.has(entry.name);
                   const focused = state.selection.focusedName === entry.name;
+                  const isCut = Boolean(cutNames?.has(entry.name));
+                  const isRenaming = renamingEntryName === entry.name;
 
                   return (
                     <div
@@ -293,20 +393,32 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
                       data-entry-dir={isDir ? "true" : "false"}
                       data-selected={selected}
                       data-focused={focused}
-                      style={{ top: realIndex * DETAILS_ROW_HEIGHT }}
+                      data-cut={isCut ? "true" : undefined}
+                      style={{ top: realIndex * DETAILS_ROW_HEIGHT, opacity: isCut ? 0.55 : undefined }}
                       onClick={(e) => handleEntryClick(e, entry)}
-                      onDoubleClick={() => handleOpen(entry)}
+                      onDoubleClick={() => {
+                        if (!isRenaming) handleOpen(entry);
+                      }}
+                      onContextMenu={(e) => onContextMenuEntry?.(e, entry)}
                     >
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, paddingRight: 10 }}>
                         <EntryIcon entry={entry} size={15} />
-                        <a
-                          href={entryUrl}
-                          className="wb-entry-link"
-                          onClick={handleAnchorClick}
-                          draggable={false}
-                        >
-                          {entry.name}
-                        </a>
+                        {isRenaming && onCommitRename && onCancelRename ? (
+                          <InlineRenameInput
+                            entry={entry}
+                            onCommit={(nextName) => onCommitRename(entry, nextName)}
+                            onCancel={onCancelRename}
+                          />
+                        ) : (
+                          <a
+                            href={entryUrl}
+                            className="wb-entry-link"
+                            onClick={handleAnchorClick}
+                            draggable={false}
+                          >
+                            {entry.name}
+                          </a>
+                        )}
                         {(entry.path_type === "SymlinkDir" || entry.path_type === "SymlinkFile") && (
                           <span className="wb-badge" style={{ color: "var(--accent-purple)" }}>
                             symlink
@@ -316,6 +428,22 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
                           <span className="wb-badge" style={{ color: "var(--accent-amber)" }}>
                             protected
                           </span>
+                        )}
+                        {isSearchMode && onRevealEntry && !isRenaming && (
+                          <button
+                            type="button"
+                            className="wb-btn"
+                            data-testid="reveal-entry-btn"
+                            style={{ height: 20, padding: "0 6px", fontSize: 10.5, marginLeft: "auto", flexShrink: 0 }}
+                            title="Reveal in Parent Directory"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRevealEntry(entry);
+                            }}
+                          >
+                            <FolderOpen size={11} />
+                            <span>Reveal</span>
+                          </button>
                         )}
                       </div>
                       <div style={{ fontSize: 12, color: "var(--ink-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -354,6 +482,8 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
                   const entryUrl = store.client.entryUrl(state.directory.href, entry.name, isDir);
                   const selected = state.selection.selectedNames.has(entry.name);
                   const focused = state.selection.focusedName === entry.name;
+                  const isCut = Boolean(cutNames?.has(entry.name));
+                  const isRenaming = renamingEntryName === entry.name;
                   return (
                     <div
                       key={entry.name}
@@ -362,19 +492,32 @@ export function DirectoryPane({ store, scrollRef, onOpenEntry }: DirectoryPanePr
                       data-entry-dir={isDir ? "true" : "false"}
                       data-selected={selected}
                       data-focused={focused}
+                      data-cut={isCut ? "true" : undefined}
+                      style={{ opacity: isCut ? 0.55 : undefined }}
                       onClick={(e) => handleEntryClick(e, entry)}
-                      onDoubleClick={() => handleOpen(entry)}
+                      onDoubleClick={() => {
+                        if (!isRenaming) handleOpen(entry);
+                      }}
+                      onContextMenu={(e) => onContextMenuEntry?.(e, entry)}
                     >
                       <LazyThumb entry={entry} url={entryUrl} />
-                      <a
-                        href={entryUrl}
-                        className="wb-entry-link"
-                        onClick={handleAnchorClick}
-                        style={{ fontSize: 12.5, fontWeight: 500 }}
-                        title={entry.name}
-                      >
-                        {entry.name}
-                      </a>
+                      {isRenaming && onCommitRename && onCancelRename ? (
+                        <InlineRenameInput
+                          entry={entry}
+                          onCommit={(nextName) => onCommitRename(entry, nextName)}
+                          onCancel={onCancelRename}
+                        />
+                      ) : (
+                        <a
+                          href={entryUrl}
+                          className="wb-entry-link"
+                          onClick={handleAnchorClick}
+                          style={{ fontSize: 12.5, fontWeight: 500 }}
+                          title={entry.name}
+                        >
+                          {entry.name}
+                        </a>
+                      )}
                       <div className="mono tabular" style={{ fontSize: 11, color: "var(--ink-secondary)" }}>
                         {formatEntrySize(entry)}
                       </div>

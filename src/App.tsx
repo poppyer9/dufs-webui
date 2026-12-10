@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUp,
+  ClipboardPaste,
   Copy,
   Download,
+  FilePlus,
   Filter,
   FolderPlus,
   LayoutGrid,
@@ -18,20 +20,63 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { isDirEntry, joinDirAndName, type Entry } from "./api/dufsClient";
+import {
+  DufsApiError,
+  formatDufsErrorMessage,
+  isDirEntry,
+  joinDirAndName,
+  splitParentAndName,
+  type Entry,
+} from "./api/dufsClient";
+import { AuthControls } from "./auth/AuthControls";
+import { copyTextToClipboard, mintSignedEntryLink } from "./auth/tokenLinks";
 import { DirectoryPane } from "./components/DirectoryPane";
 import { InspectorSlot } from "./components/InspectorSlot";
 import { LocationBar } from "./components/LocationBar";
 import { Sidebar } from "./components/Sidebar";
+import {
+  ConflictResolver,
+  type ConflictDecision,
+  type ConflictPrompt,
+} from "./operations/ConflictResolver";
+import {
+  buildContextMenuItems,
+  ContextMenu,
+  type ContextMenuActionId,
+} from "./operations/ContextMenu";
+import { buildDownloadTargets, triggerNativeDownloads } from "./operations/download";
+import {
+  canDeleteEntry,
+  canMoveEntry,
+  ensureAuthForWrite,
+  executeBatchPaste,
+  formatDeniedReason,
+  resolveKeepBothName,
+} from "./operations/fileOps";
+import {
+  BatchDownloadConfirmDialog,
+  DeleteConfirmDialog,
+  NameInputDialog,
+  validateEntryName,
+} from "./operations/OperationDialogs";
 import { isEditableCandidate } from "./preview/fileClassify";
 import { PreviewEngine } from "./preview/PreviewEngine";
 import { QuickLookModal } from "./preview/QuickLookModal";
+import { RecursiveSearchModal } from "./search/RecursiveSearchModal";
+import { resolveSearchHitReveal } from "./search/searchUtils";
 import { useWorkbenchState, type WorkbenchStore } from "./state/workbenchStore";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
+}
+
+class ConflictCancelledError extends Error {
+  constructor() {
+    super("Operation cancelled");
+    this.name = "ConflictCancelledError";
+  }
 }
 
 export function App({ store }: { store: WorkbenchStore }) {
@@ -43,11 +88,54 @@ export function App({ store }: { store: WorkbenchStore }) {
     activeName: null,
     editing: false,
   });
+
+  const [renamingName, setRenamingName] = useState<string | null>(null);
+  const [nameDialog, setNameDialog] = useState<"folder" | "file" | null>(null);
+  const [deleteDialogEntries, setDeleteDialogEntries] = useState<Entry[] | null>(null);
+  const [batchDownloadEntries, setBatchDownloadEntries] = useState<Entry[] | null>(null);
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [conflictState, setConflictState] = useState<{
+    prompt: ConflictPrompt;
+    resolve: (decision: ConflictDecision) => void;
+    reject: (err: Error) => void;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    entries: Entry[];
+  } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{ text: string; detail?: string } | null>(null);
+  const [pasteBusy, setPasteBusy] = useState(false);
+
   const filterRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const quickLookOpenRef = useRef(false);
+  const modalOpenRef = useRef(false);
   const editorDirtyRef = useRef(false);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   quickLookOpenRef.current = quickLook.open;
+  modalOpenRef.current = Boolean(
+    quickLook.open ||
+      nameDialog !== null ||
+      deleteDialogEntries !== null ||
+      batchDownloadEntries !== null ||
+      searchModalOpen ||
+      conflictState !== null ||
+      renamingName !== null,
+  );
+
+  const showNotice = useCallback((text: string, detail?: string) => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    setStatusNotice({ text, detail });
+    noticeTimerRef.current = setTimeout(() => setStatusNotice(null), 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
 
   // Hydrate direct ?view or ?edit deep-link boots once parent directory loads
   useEffect(() => {
@@ -66,10 +154,16 @@ export function App({ store }: { store: WorkbenchStore }) {
   useEffect(() => {
     const onPopState = () => {
       if (editorDirtyRef.current && !window.confirm("You have unsaved changes. Leave this page anyway?")) {
-        window.history.pushState({ dirHref: store.getState().directory.href }, "", store.client.dirUrl(store.getState().directory.href));
+        window.history.pushState(
+          { dirHref: store.getState().directory.href },
+          "",
+          store.client.dirUrl(store.getState().directory.href),
+        );
         return;
       }
       setQuickLook({ open: false, activeName: null, editing: false });
+      setRenamingName(null);
+      setContextMenu(null);
       void store.handlePopState(window.location.pathname);
     };
     window.addEventListener("popstate", onPopState);
@@ -106,17 +200,392 @@ export function App({ store }: { store: WorkbenchStore }) {
     }
   }, [state.selection.focusedName, state.viewMode, store]);
 
-  const openEntry = (entry: Entry) => {
-    if (isDirEntry(entry)) {
-      void store.navigateTo(joinDirAndName(state.directory.href, entry.name));
-    } else {
-      setQuickLook({ open: true, activeName: entry.name, editing: false });
-    }
-  };
+  const askConflictDecision = useCallback(
+    (prompt: ConflictPrompt): Promise<ConflictDecision> =>
+      new Promise<ConflictDecision>((resolve, reject) => {
+        setConflictState({ prompt, resolve, reject });
+      }),
+    [],
+  );
 
-  const openQuickLookOn = (entryName: string, editing = false) => {
+  const visibleEntries = store.getVisibleEntries();
+  const selectedEntries = useMemo(
+    () => visibleEntries.filter((e) => state.selection.selectedNames.has(e.name)),
+    [visibleEntries, state.selection.selectedNames],
+  );
+
+  const openEntry = useCallback(
+    (entry: Entry) => {
+      if (isDirEntry(entry)) {
+        void store.navigateTo(joinDirAndName(store.getState().directory.href, entry.name));
+      } else {
+        setQuickLook({ open: true, activeName: entry.name, editing: false });
+      }
+    },
+    [store],
+  );
+
+  const openQuickLookOn = useCallback((entryName: string, editing = false) => {
     setQuickLook({ open: true, activeName: entryName, editing });
-  };
+  }, []);
+
+  const revealSearchEntry = useCallback(
+    (entry: Entry) => {
+      const curDir = store.getState().directory.href;
+      const reveal = resolveSearchHitReveal(curDir, entry.name);
+      void store.navigateTo(reveal.parentHref, { focusName: reveal.targetName });
+    },
+    [store],
+  );
+
+  const requestDownloads = useCallback(
+    (entries: Entry[]) => {
+      const dir = store.getState().directory;
+      const targets = buildDownloadTargets(store.client, dir.href, entries, dir.allow_archive);
+      if (targets.length === 0) {
+        store.setErrorBanner("Archive (.zip) downloads are disabled for folders.");
+        return;
+      }
+      if (entries.length > 10) {
+        setBatchDownloadEntries(entries);
+        return;
+      }
+      triggerNativeDownloads(targets);
+    },
+    [store],
+  );
+
+  const startCopyEntries = useCallback(
+    (entries: Entry[]) => {
+      if (entries.length === 0) return;
+      store.setClipboard({ mode: "copy", sourceDir: store.getState().directory.href, entries: [...entries] });
+      showNotice(`Copied ${entries.length} ${entries.length === 1 ? "item" : "items"} to Clipboard`);
+    },
+    [showNotice, store],
+  );
+
+  const startCutEntries = useCallback(
+    (entries: Entry[]) => {
+      if (entries.length === 0) return;
+      const blocker = entries.find((e) => !canMoveEntry(e));
+      if (blocker) {
+        store.setErrorBanner(`Cannot cut "${blocker.name}": ${formatDeniedReason(blocker, "move")}.`);
+        return;
+      }
+      store.setClipboard({ mode: "cut", sourceDir: store.getState().directory.href, entries: [...entries] });
+      showNotice(`Cut ${entries.length} ${entries.length === 1 ? "item" : "items"} to Clipboard`);
+    },
+    [showNotice, store],
+  );
+
+  const handlePaste = useCallback(async () => {
+    const cur = store.getState();
+    const clip = cur.clipboard;
+    if (!clip || clip.entries.length === 0 || pasteBusy) return;
+    if (!cur.directory.allow_upload) {
+      store.setErrorBanner("Uploads are disabled for this directory.");
+      return;
+    }
+
+    setPasteBusy(true);
+    store.setErrorBanner(null);
+    try {
+      const summary = await executeBatchPaste({
+        client: store.client,
+        mode: clip.mode,
+        sourceDir: clip.sourceDir,
+        entries: clip.entries,
+        destDir: cur.directory.href,
+        resolveConflict: askConflictDecision,
+      });
+      if (clip.mode === "cut") {
+        store.setClipboard(null);
+      }
+      store.clearTreeCache();
+      await store.refresh();
+      showNotice(
+        `${clip.mode === "cut" ? "Moved" : "Pasted"} ${summary.completed} ${summary.completed === 1 ? "item" : "items"}` +
+          (summary.skipped > 0 ? ` (${summary.skipped} skipped)` : ""),
+      );
+    } catch (err) {
+      if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
+        store.clearTreeCache();
+        await store.refresh();
+      }
+      if (!(err instanceof ConflictCancelledError)) {
+        store.setErrorBanner(formatDufsErrorMessage(err));
+      }
+    } finally {
+      setPasteBusy(false);
+    }
+  }, [askConflictDecision, pasteBusy, showNotice, store]);
+
+  const startRenameEntry = useCallback(
+    (entry: Entry | undefined) => {
+      if (!entry) return;
+      if (!canMoveEntry(entry)) {
+        store.setErrorBanner(`Cannot rename "${entry.name}": ${formatDeniedReason(entry, "move")}.`);
+        return;
+      }
+      setRenamingName(entry.name);
+    },
+    [store],
+  );
+
+  const handleCommitRename = useCallback(
+    async (entry: Entry, rawNextName: string) => {
+      setRenamingName(null);
+      const trimmed = rawNextName.trim();
+      const cur = store.getState();
+      const srcPath = joinDirAndName(cur.directory.href, entry.name);
+      const { parentHref, name: oldBase } = splitParentAndName(srcPath);
+      if (!trimmed || trimmed === oldBase) return;
+
+      const validationErr = validateEntryName(trimmed);
+      if (validationErr) {
+        store.setErrorBanner(validationErr);
+        return;
+      }
+
+      const isDir = isDirEntry(entry);
+      const destPath = joinDirAndName(parentHref, trimmed);
+
+      try {
+        await ensureAuthForWrite(store.client, cur.directory);
+        let finalName = trimmed;
+
+        try {
+          await store.client.moveEntry(srcPath, destPath, false, isDir);
+        } catch (err) {
+          const isExists =
+            err instanceof DufsApiError &&
+            (err.code === "destination-exists" || err.code === "already-exists" || err.status === 412);
+          if (!isExists) throw err;
+
+          const parentListing = await store.client.listDirectory(parentHref);
+          const existingNames = new Set(parentListing.paths.map((item) => item.name));
+          const existingTarget = parentListing.paths.find((item) => item.name === trimmed);
+          const canOverwrite =
+            parentListing.allow_delete &&
+            (existingTarget ? existingTarget.allow_delete && !existingTarget.readonly_descendant : true);
+
+          const decision = await askConflictDecision({
+            sourceName: trimmed,
+            destDir: parentHref,
+            canOverwrite,
+            remainingCount: 1,
+          });
+
+          if (decision.action === "skip") return;
+          if (decision.action === "keep-both") {
+            finalName = resolveKeepBothName(trimmed, existingNames, isDir);
+            await store.client.moveEntry(srcPath, joinDirAndName(parentHref, finalName), false, isDir);
+          } else if (decision.action === "overwrite") {
+            if (!canOverwrite) {
+              throw new DufsApiError(403, "delete-disabled", "Cannot overwrite read-only destination entry.");
+            }
+            if (existingTarget && (isDirEntry(existingTarget) || isDirEntry(existingTarget) !== isDir)) {
+              await store.client.deleteEntry(destPath, isDirEntry(existingTarget));
+            }
+            await store.client.moveEntry(srcPath, destPath, true, isDir);
+          }
+        }
+
+        store.clearTreeCache();
+        if (cur.searchResults !== null && cur.searchQuery) {
+          const refreshedSearch = await store.client.searchDirectory(cur.directory.href, cur.searchQuery);
+          store.setSearchState(cur.searchQuery, refreshedSearch.paths);
+        } else {
+          await store.navigateTo(cur.directory.href, { pushHistory: false, focusName: finalName });
+        }
+      } catch (err) {
+        if (!(err instanceof ConflictCancelledError)) {
+          store.setErrorBanner(formatDufsErrorMessage(err));
+        }
+      }
+    },
+    [askConflictDecision, store],
+  );
+
+  const requestDeleteEntries = useCallback(
+    (entries: Entry[]) => {
+      if (entries.length === 0) return;
+      const blocker = entries.find((e) => !canDeleteEntry(e));
+      if (blocker) {
+        store.setErrorBanner(`Cannot delete "${blocker.name}": ${formatDeniedReason(blocker, "delete")}.`);
+        return;
+      }
+      setDeleteDialogEntries([...entries]);
+    },
+    [store],
+  );
+
+  const handleConfirmDelete = useCallback(async () => {
+    const entries = deleteDialogEntries;
+    if (!entries || entries.length === 0) return;
+    const cur = store.getState();
+
+    try {
+      await ensureAuthForWrite(store.client, cur.directory);
+      for (const entry of entries) {
+        const entryPath = joinDirAndName(cur.directory.href, entry.name);
+        await store.client.deleteEntry(entryPath, isDirEntry(entry));
+      }
+      setDeleteDialogEntries(null);
+      store.clearTreeCache();
+      if (cur.searchResults !== null && cur.searchQuery) {
+        const refreshedSearch = await store.client.searchDirectory(cur.directory.href, cur.searchQuery);
+        store.setSearchState(cur.searchQuery, refreshedSearch.paths);
+      } else {
+        await store.navigateTo(cur.directory.href, { pushHistory: false });
+      }
+      showNotice(`Deleted ${entries.length} ${entries.length === 1 ? "item" : "items"}`);
+    } catch (err) {
+      setDeleteDialogEntries(null);
+      store.setErrorBanner(formatDufsErrorMessage(err));
+      store.clearTreeCache();
+      await store.refresh();
+    }
+  }, [deleteDialogEntries, showNotice, store]);
+
+  const handleCreateName = useCallback(
+    async (kind: "folder" | "file", name: string) => {
+      const cur = store.getState();
+      if (!cur.directory.allow_upload) {
+        throw new Error("Uploads are disabled for this directory.");
+      }
+      if (kind === "file" && cur.directory.paths.some((e) => e.name === name)) {
+        throw new Error(`An entry named "${name}" already exists.`);
+      }
+      await ensureAuthForWrite(store.client, cur.directory);
+      const targetPath = joinDirAndName(cur.directory.href, name);
+      if (kind === "folder") {
+        await store.client.createDirectory(targetPath);
+      } else {
+        await store.client.saveText(targetPath, "");
+      }
+      setNameDialog(null);
+      store.clearTreeCache();
+      await store.navigateTo(cur.directory.href, { pushHistory: false, focusName: name });
+    },
+    [store],
+  );
+
+  const handleCopySignedLink = useCallback(
+    async (entry: Entry) => {
+      const curDir = store.getState().directory.href;
+      try {
+        const signed = await mintSignedEntryLink(store.client, curDir, entry);
+        await copyTextToClipboard(signed);
+        showNotice("Copied signed link", signed);
+      } catch (err) {
+        store.setErrorBanner(formatDufsErrorMessage(err));
+      }
+    },
+    [showNotice, store],
+  );
+
+  const handleContextMenuAction = useCallback(
+    async (action: ContextMenuActionId) => {
+      const entries = contextMenu?.entries ?? [];
+      const cur = store.getState();
+      const single = entries.length === 1 ? entries[0] : null;
+
+      switch (action) {
+        case "open":
+          if (single) openEntry(single);
+          break;
+        case "quick-look":
+          if (entries[0]) openQuickLookOn(entries[0].name, false);
+          break;
+        case "edit":
+          if (single) openQuickLookOn(single.name, true);
+          break;
+        case "reveal":
+          if (single) revealSearchEntry(single);
+          break;
+        case "download":
+          if (entries.length === 0) {
+            const zipUrl = `${store.client.dirUrl(cur.directory.href)}?zip`;
+            triggerNativeDownloads([{ url: zipUrl, filename: "archive.zip", isDir: true }]);
+          } else {
+            requestDownloads(entries);
+          }
+          break;
+        case "copy-url":
+          if (single) {
+            const url = new URL(
+              store.client.entryUrl(cur.directory.href, single.name, isDirEntry(single)),
+              window.location.origin,
+            ).href;
+            await copyTextToClipboard(url);
+            showNotice("Copied URL", url);
+          }
+          break;
+        case "copy-signed-link":
+          if (single) await handleCopySignedLink(single);
+          break;
+        case "copy-hash":
+          if (single && !isDirEntry(single)) {
+            try {
+              const digest = await store.client.computeSha256(joinDirAndName(cur.directory.href, single.name));
+              await copyTextToClipboard(digest);
+              showNotice("Copied SHA-256", digest);
+            } catch (err) {
+              store.setErrorBanner(formatDufsErrorMessage(err));
+            }
+          }
+          break;
+        case "pin":
+          if (single && isDirEntry(single)) {
+            store.togglePin(joinDirAndName(cur.directory.href, single.name));
+          } else {
+            store.togglePin(cur.directory.href);
+          }
+          break;
+        case "rename":
+          if (single) startRenameEntry(single);
+          break;
+        case "cut":
+          startCutEntries(entries);
+          break;
+        case "copy":
+          startCopyEntries(entries);
+          break;
+        case "paste":
+          await handlePaste();
+          break;
+        case "delete":
+          requestDeleteEntries(entries);
+          break;
+        case "new-folder":
+          setNameDialog("folder");
+          break;
+        case "new-file":
+          setNameDialog("file");
+          break;
+        case "refresh":
+          store.clearTreeCache();
+          await store.refresh();
+          break;
+      }
+    },
+    [
+      contextMenu,
+      handleCopySignedLink,
+      handlePaste,
+      openEntry,
+      openQuickLookOn,
+      requestDeleteEntries,
+      requestDownloads,
+      revealSearchEntry,
+      showNotice,
+      startCopyEntries,
+      startCutEntries,
+      startRenameEntry,
+      store,
+    ],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -151,6 +620,20 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
 
+      // Recursive Search shortcuts: Ctrl+K or Ctrl+Shift+F (never Ctrl+F!)
+      if (
+        !quickLookOpenRef.current &&
+        (((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") ||
+          ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f"))
+      ) {
+        if (store.getState().directory.allow_search) {
+          e.preventDefault();
+          setContextMenu(null);
+          setSearchModalOpen(true);
+        }
+        return;
+      }
+
       if (isTypingTarget(e.target)) {
         if (e.key === "Escape" && e.target === filterRef.current) {
           store.setFilter("");
@@ -159,9 +642,66 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
 
+      if (modalOpenRef.current) return;
+
+      const cur = store.getState();
+      const visible = store.getVisibleEntries();
+      const curSelected = visible.filter((item) => cur.selection.selectedNames.has(item.name));
+
+      if (e.key.toLowerCase() === "n" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (cur.directory.allow_upload) {
+          e.preventDefault();
+          setNameDialog("folder");
+        } else {
+          store.setErrorBanner("Uploads are disabled for this directory.");
+        }
+        return;
+      }
+
+      if (e.key === "F2" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const targetName =
+          cur.selection.focusedName ?? (curSelected.length === 1 ? curSelected[0].name : null);
+        const targetEntry = targetName ? visible.find((item) => item.name === targetName) : undefined;
+        if (targetEntry) {
+          e.preventDefault();
+          startRenameEntry(targetEntry);
+        }
+        return;
+      }
+
+      if (e.key === "Delete" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (curSelected.length > 0) {
+          e.preventDefault();
+          requestDeleteEntries(curSelected);
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") {
+        if (!window.getSelection()?.toString() && curSelected.length > 0) {
+          e.preventDefault();
+          startCopyEntries(curSelected);
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "x") {
+        if (!window.getSelection()?.toString() && curSelected.length > 0) {
+          e.preventDefault();
+          startCutEntries(curSelected);
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "v") {
+        if (cur.clipboard && cur.clipboard.entries.length > 0) {
+          e.preventDefault();
+          void handlePaste();
+        }
+        return;
+      }
+
       if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (quickLookOpenRef.current) return;
-        const cur = store.getState();
         const targetName =
           cur.selection.focusedName ??
           (cur.selection.selectedNames.size > 0 ? [...cur.selection.selectedNames][0] : null);
@@ -172,13 +712,11 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
       if (e.key.toLowerCase() === "e" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (quickLookOpenRef.current) return;
-        const cur = store.getState();
         const targetName =
           cur.selection.focusedName ??
           (cur.selection.selectedNames.size === 1 ? [...cur.selection.selectedNames][0] : null);
         if (!targetName) return;
-        const targetEntry = store.getVisibleEntries().find((item) => item.name === targetName);
+        const targetEntry = visible.find((item) => item.name === targetName);
         if (targetEntry && isEditableCandidate(targetEntry, false)) {
           e.preventDefault();
           openQuickLookOn(targetEntry.name, true);
@@ -232,10 +770,9 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
       if (e.key === "Enter") {
-        const cur = store.getState();
         const focusedName = cur.selection.focusedName;
         if (!focusedName) return;
-        const entry = store.getVisibleEntries().find((item) => item.name === focusedName);
+        const entry = visible.find((item) => item.name === focusedName);
         if (entry) {
           e.preventDefault();
           if (isDirEntry(entry)) {
@@ -247,18 +784,53 @@ export function App({ store }: { store: WorkbenchStore }) {
         return;
       }
       if (e.key === "Escape") {
-        if (store.getState().filter) store.setFilter("");
-        else store.clearSelection();
+        if (contextMenu) {
+          setContextMenu(null);
+        } else if (cur.filter) {
+          store.setFilter("");
+        } else if (cur.searchResults !== null) {
+          store.setSearchState(null, null);
+        } else {
+          store.clearSelection();
+        }
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [store]);
+  }, [
+    contextMenu,
+    handlePaste,
+    openQuickLookOn,
+    requestDeleteEntries,
+    startCopyEntries,
+    startCutEntries,
+    startRenameEntry,
+    store,
+  ]);
 
-  const visibleCount = store.getVisibleEntries().length;
+  const visibleCount = visibleEntries.length;
   const selectedCount = state.selection.selectedNames.size;
   const zipHref = `${store.client.dirUrl(state.directory.href)}?zip`;
+
+  const canUpload = state.directory.allow_upload;
+  const moveBlocker = selectedEntries.find((e) => !canMoveEntry(e));
+  const deleteBlocker = selectedEntries.find((e) => !canDeleteEntry(e));
+  const canCutSelection = selectedEntries.length > 0 && !moveBlocker;
+  const canDeleteSelection = selectedEntries.length > 0 && !deleteBlocker;
+  const clipboardCount = state.clipboard?.entries.length ?? 0;
+  const canPaste = clipboardCount > 0 && canUpload && !pasteBusy;
+
+  const contextMenuItems = useMemo(() => {
+    if (!contextMenu) return [];
+    return buildContextMenuItems({
+      directory: state.directory,
+      selectedEntries: contextMenu.entries,
+      hasClipboard: clipboardCount > 0,
+      isSearchMode: state.searchResults !== null,
+      pinnedDirs: state.pinnedDirs,
+    });
+  }, [clipboardCount, contextMenu, state.directory, state.pinnedDirs, state.searchResults]);
 
   return (
     <div className="wb-shell" data-testid="workbench-shell">
@@ -304,7 +876,14 @@ export function App({ store }: { store: WorkbenchStore }) {
               type="button"
               aria-label="Clear filter"
               onClick={() => store.setFilter("")}
-              style={{ border: "none", background: "transparent", padding: 0, cursor: "pointer", color: "var(--ink-muted)", display: "inline-flex" }}
+              style={{
+                border: "none",
+                background: "transparent",
+                padding: 0,
+                cursor: "pointer",
+                color: "var(--ink-muted)",
+                display: "inline-flex",
+              }}
             >
               <X size={12} />
             </button>
@@ -315,8 +894,13 @@ export function App({ store }: { store: WorkbenchStore }) {
           type="button"
           className="wb-btn"
           data-testid="search-btn"
-          disabled
-          title={state.directory.allow_search ? "Recursive Search (available in Ticket 04)" : "Search disabled on server"}
+          disabled={!state.directory.allow_search}
+          title={
+            state.directory.allow_search
+              ? "Recursive Search (Ctrl+K / Ctrl+Shift+F)"
+              : "Search is disabled on this server"
+          }
+          onClick={() => setSearchModalOpen(true)}
         >
           <Search size={13} />
           <span>Search</span>
@@ -338,23 +922,92 @@ export function App({ store }: { store: WorkbenchStore }) {
             <span>Sidebar</span>
           </button>
           <div className="wb-divider-v" />
-          <button type="button" className="wb-btn" disabled title="New Folder (Ticket 04)">
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="new-folder-btn"
+            disabled={!canUpload}
+            title={canUpload ? "New Folder (Shift+N)" : "Uploads are disabled for this directory"}
+            onClick={() => setNameDialog("folder")}
+          >
             <FolderPlus size={13} />
             <span>New Folder</span>
+          </button>
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="new-file-btn"
+            disabled={!canUpload}
+            title={canUpload ? "Create empty file" : "Uploads are disabled for this directory"}
+            onClick={() => setNameDialog("file")}
+          >
+            <FilePlus size={13} />
+            <span>New File</span>
           </button>
           <button type="button" className="wb-btn" disabled title="Upload (Ticket 05)">
             <Upload size={13} />
             <span>Upload</span>
           </button>
-          <button type="button" className="wb-btn" disabled title="Cut (Ticket 04)">
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="cut-btn"
+            disabled={!canCutSelection}
+            title={
+              selectedEntries.length === 0
+                ? "Select entries to cut (Ctrl+X)"
+                : moveBlocker
+                  ? `Cannot cut: ${formatDeniedReason(moveBlocker, "move")}`
+                  : "Cut (Ctrl+X)"
+            }
+            onClick={() => startCutEntries(selectedEntries)}
+          >
             <Scissors size={13} />
             <span>Cut</span>
           </button>
-          <button type="button" className="wb-btn" disabled title="Copy (Ticket 04)">
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="copy-btn"
+            disabled={selectedEntries.length === 0}
+            title={selectedEntries.length === 0 ? "Select entries to copy (Ctrl+C)" : "Copy (Ctrl+C)"}
+            onClick={() => startCopyEntries(selectedEntries)}
+          >
             <Copy size={13} />
             <span>Copy</span>
           </button>
-          <button type="button" className="wb-btn" disabled title="Delete (Ticket 04)">
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="paste-btn"
+            disabled={!canPaste}
+            data-active={clipboardCount > 0 ? "true" : undefined}
+            title={
+              clipboardCount === 0
+                ? "Clipboard is empty"
+                : !canUpload
+                  ? "Uploads are disabled for this directory"
+                  : `Paste ${clipboardCount} ${clipboardCount === 1 ? "item" : "items"} (Ctrl+V)`
+            }
+            onClick={() => void handlePaste()}
+          >
+            <ClipboardPaste size={13} />
+            <span>{clipboardCount > 0 ? `Paste (${clipboardCount})` : "Paste"}</span>
+          </button>
+          <button
+            type="button"
+            className="wb-btn"
+            data-testid="delete-btn"
+            disabled={!canDeleteSelection}
+            title={
+              selectedEntries.length === 0
+                ? "Select entries to delete (Delete)"
+                : deleteBlocker
+                  ? `Cannot delete: ${formatDeniedReason(deleteBlocker, "delete")}`
+                  : "Delete (Delete)"
+            }
+            onClick={() => requestDeleteEntries(selectedEntries)}
+          >
             <Trash2 size={13} />
             <span>Delete</span>
           </button>
@@ -415,12 +1068,40 @@ export function App({ store }: { store: WorkbenchStore }) {
       {/* Main Three-Zone Workbench */}
       <div className="wb-body">
         <Sidebar store={store} />
-        <DirectoryPane store={store} scrollRef={scrollRef} onOpenEntry={openEntry} />
+        <DirectoryPane
+          store={store}
+          scrollRef={scrollRef}
+          onOpenEntry={openEntry}
+          renamingEntryName={renamingName}
+          onCommitRename={handleCommitRename}
+          onCancelRename={() => setRenamingName(null)}
+          onRevealEntry={revealSearchEntry}
+          onContextMenuEntry={(e, entry) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curSelected = store.getState().selection.selectedNames;
+            let entriesForMenu: Entry[];
+            if (curSelected.has(entry.name)) {
+              entriesForMenu = store.getVisibleEntries().filter((item) => curSelected.has(item.name));
+            } else {
+              store.selectSingle(entry.name);
+              entriesForMenu = [entry];
+            }
+            setContextMenu({ x: e.clientX, y: e.clientY, entries: entriesForMenu });
+          }}
+          onContextMenuCanvas={(e) => {
+            e.preventDefault();
+            store.clearSelection();
+            setContextMenu({ x: e.clientX, y: e.clientY, entries: [] });
+          }}
+        />
         <InspectorSlot
           store={store}
           engine={previewEngine}
           onOpenQuickLook={(name) => openQuickLookOn(name, false)}
           onOpenEdit={(entry) => openQuickLookOn(entry.name, true)}
+          onRevealEntry={revealSearchEntry}
+          onCopySignedLink={(entry) => void handleCopySignedLink(entry)}
         />
       </div>
 
@@ -439,15 +1120,99 @@ export function App({ store }: { store: WorkbenchStore }) {
         />
       )}
 
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenuItems}
+          onAction={(id) => void handleContextMenuAction(id)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
+
+      {nameDialog && (
+        <NameInputDialog
+          kind={nameDialog}
+          currentDir={state.directory.href}
+          onSubmit={(name) => handleCreateName(nameDialog, name)}
+          onCancel={() => setNameDialog(null)}
+        />
+      )}
+
+      {deleteDialogEntries && (
+        <DeleteConfirmDialog
+          entries={deleteDialogEntries}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => setDeleteDialogEntries(null)}
+        />
+      )}
+
+      {batchDownloadEntries && (
+        <BatchDownloadConfirmDialog
+          count={batchDownloadEntries.length}
+          onConfirm={() => {
+            const dir = store.getState().directory;
+            const targets = buildDownloadTargets(store.client, dir.href, batchDownloadEntries, dir.allow_archive);
+            setBatchDownloadEntries(null);
+            triggerNativeDownloads(targets);
+          }}
+          onCancel={() => setBatchDownloadEntries(null)}
+        />
+      )}
+
+      {conflictState && (
+        <ConflictResolver
+          prompt={conflictState.prompt}
+          onResolve={(decision) => {
+            const current = conflictState;
+            setConflictState(null);
+            current.resolve(decision);
+          }}
+          onCancel={() => {
+            const current = conflictState;
+            setConflictState(null);
+            current.reject(new ConflictCancelledError());
+          }}
+        />
+      )}
+
+      {searchModalOpen && (
+        <RecursiveSearchModal
+          store={store}
+          dirHref={state.directory.href}
+          initialQuery={state.searchQuery ?? ""}
+          onClose={() => setSearchModalOpen(false)}
+        />
+      )}
+
       {/* Status Strip */}
       <footer className="wb-status" data-testid="status-strip">
-        <div className="tabular">
-          {visibleCount} {visibleCount === 1 ? "item" : "items"}
-          {selectedCount > 0 ? ` · ${selectedCount} selected` : ""}
-          {state.directory.auth ? ` · auth: ${state.directory.user ?? "guest"}` : ""}
+        <div className="tabular" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span>
+            {visibleCount} {visibleCount === 1 ? "item" : "items"}
+            {selectedCount > 0 ? ` · ${selectedCount} selected` : ""}
+          </span>
+          <AuthControls store={store} />
         </div>
-        <div className="tabular">
-          {state.loading ? "Loading…" : state.directory.uri_prefix !== "/" ? `prefix: ${state.directory.uri_prefix}` : ""}
+        <div className="tabular" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {statusNotice && (
+            <span
+              data-testid="status-notice"
+              data-notice-detail={statusNotice.detail ?? ""}
+              style={{ color: "var(--accent-blue)" }}
+            >
+              {statusNotice.text}
+            </span>
+          )}
+          <span>
+            {pasteBusy
+              ? "Applying operation…"
+              : state.loading
+                ? "Loading…"
+                : state.directory.uri_prefix !== "/"
+                  ? `prefix: ${state.directory.uri_prefix}`
+                  : ""}
+          </span>
         </div>
       </footer>
     </div>

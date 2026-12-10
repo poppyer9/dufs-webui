@@ -661,6 +661,10 @@ export class WorkbenchStore {
     this.emit({ transferSummary });
   }
 
+  clearTreeCache(): void {
+    this.emit({ treeChildren: {} });
+  }
+
   updateEntryMetadata(updated: Entry): void {
     const replaceIn = (list: Entry[]): Entry[] =>
       list.map((item) => (item.name === updated.name ? updated : item));

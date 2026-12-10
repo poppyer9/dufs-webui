@@ -224,6 +224,8 @@ const KEY_CODES: Record<string, { code: string; keyCode: number; text?: string }
   ArrowUp: { code: "ArrowUp", keyCode: 38 },
   ArrowRight: { code: "ArrowRight", keyCode: 39 },
   ArrowDown: { code: "ArrowDown", keyCode: 40 },
+  Delete: { code: "Delete", keyCode: 46 },
+  F2: { code: "F2", keyCode: 113 },
   "/": { code: "Slash", keyCode: 191 },
 };
 

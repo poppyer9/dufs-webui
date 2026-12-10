@@ -846,3 +846,189 @@ textarea.wb-editor {
 [data-theme="light"] .hljs-literal { color: #0550ae; }
 [data-theme="light"] .hljs-title,
 [data-theme="light"] .hljs-section { color: #8250df; }
+
+/* Ticket 04: Dialogs, Context Menu, Inline Rename, Search & Auth */
+
+.wb-btn-primary {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #ffffff;
+}
+
+.wb-btn-primary:hover:not(:disabled) {
+  background: var(--border-focus);
+  border-color: var(--border-focus);
+}
+
+.wb-btn-danger {
+  background: var(--accent-danger);
+  border-color: var(--accent-danger);
+  color: #ffffff;
+}
+
+.wb-btn-danger:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.wb-dialog {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wb-dialog-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-dialog-footer {
+  padding: 10px 14px;
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.wb-dialog-list {
+  max-height: 140px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wb-text-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sunken);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.wb-text-input:focus {
+  border-color: var(--border-focus);
+}
+
+.wb-inline-rename {
+  flex: 1;
+  min-width: 80px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border-focus);
+  background: var(--bg-sunken);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.wb-ctx-menu {
+  position: fixed;
+  z-index: 60;
+  width: 244px;
+  padding: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wb-ctx-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 2px;
+}
+
+.wb-ctx-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  border-radius: 4px;
+  padding: 5px 8px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.wb-ctx-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.wb-ctx-item[data-danger="true"]:not(:disabled) {
+  color: var(--accent-danger);
+}
+
+.wb-ctx-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.wb-ctx-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.wb-ctx-shortcut {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.wb-ctx-reason {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  line-height: 1.25;
+}
+
+.wb-search-form {
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wb-search-results {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-search-hit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wb-search-hit-row:hover {
+  background: var(--bg-hover);
+}

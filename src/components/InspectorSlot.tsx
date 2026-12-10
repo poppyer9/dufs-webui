@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Download, FileText, Folder, Maximize2 } from "lucide-react";
+import { Download, FileText, Folder, FolderOpen, Link2, Maximize2 } from "lucide-react";
 import { isDirEntry, joinDirAndName, type Entry } from "../api/dufsClient";
 import { startHorizontalResize } from "../lib/dragResize";
 import { formatAccessLabel, formatBytes } from "../lib/format";
+import { buildDownloadTargets, triggerNativeDownloads } from "../operations/download";
 import { InspectorBody } from "../preview/InspectorBody";
 import { SLICE_BYTES, type PreviewEngine } from "../preview/PreviewEngine";
 import { MarkdownPreview } from "../preview/StructuredViews";
@@ -14,9 +15,18 @@ export interface InspectorSlotProps {
   engine: PreviewEngine;
   onOpenQuickLook: (entryName: string) => void;
   onOpenEdit: (entry: Entry) => void;
+  onRevealEntry?: (entry: Entry) => void;
+  onCopySignedLink?: (entry: Entry) => void;
 }
 
-export function InspectorSlot({ store, engine, onOpenQuickLook, onOpenEdit }: InspectorSlotProps) {
+export function InspectorSlot({
+  store,
+  engine,
+  onOpenQuickLook,
+  onOpenEdit,
+  onRevealEntry,
+  onCopySignedLink,
+}: InspectorSlotProps) {
   const state = useWorkbenchState(store);
   const [readmeContent, setReadmeContent] = useState<string | null>(null);
   const [readmeName, setReadmeName] = useState<string | null>(null);
@@ -80,18 +90,8 @@ export function InspectorSlot({ store, engine, onOpenQuickLook, onOpenEdit }: In
   const zipHref = `${store.client.dirUrl(state.directory.href)}?zip`;
 
   const triggerDownloads = (entries: Entry[]) => {
-    for (const item of entries) {
-      const isDir = isDirEntry(item);
-      if (isDir && !state.directory.allow_archive) continue;
-      const url = store.client.entryUrl(state.directory.href, item.name, isDir);
-      const a = document.createElement("a");
-      a.href = isDir ? `${url}?zip` : url;
-      if (!isDir) a.download = item.name;
-      a.style.display = "none";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }
+    const targets = buildDownloadTargets(store.client, state.directory.href, entries, state.directory.allow_archive);
+    triggerNativeDownloads(targets);
   };
 
   return (
@@ -151,14 +151,55 @@ export function InspectorSlot({ store, engine, onOpenQuickLook, onOpenEdit }: In
         )}
 
         {selectedEntries.length === 1 && (
-          <InspectorBody
-            store={store}
-            engine={engine}
-            entry={selectedEntries[0]}
-            inQuickLook={false}
-            onOpenQuickLook={() => onOpenQuickLook(selectedEntries[0].name)}
-            onOpenEdit={onOpenEdit}
-          />
+          <div className="wb-inspector-body-wrap">
+            {(state.searchResults !== null || (state.directory.auth && state.directory.user)) && (
+              <div
+                style={{
+                  padding: "6px 10px",
+                  borderBottom: "1px solid var(--border-subtle)",
+                  background: "var(--bg-elevated)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  flexWrap: "wrap",
+                  flexShrink: 0,
+                }}
+              >
+                {state.searchResults !== null && onRevealEntry && (
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    data-testid="inspector-reveal-btn"
+                    style={{ height: 22, fontSize: 11 }}
+                    onClick={() => onRevealEntry(selectedEntries[0])}
+                  >
+                    <FolderOpen size={11} />
+                    <span>Reveal in Directory</span>
+                  </button>
+                )}
+                {state.directory.auth && state.directory.user && onCopySignedLink && (
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    data-testid="inspector-signed-link-btn"
+                    style={{ height: 22, fontSize: 11 }}
+                    onClick={() => onCopySignedLink(selectedEntries[0])}
+                  >
+                    <Link2 size={11} />
+                    <span>Copy Signed Link</span>
+                  </button>
+                )}
+              </div>
+            )}
+            <InspectorBody
+              store={store}
+              engine={engine}
+              entry={selectedEntries[0]}
+              inQuickLook={false}
+              onOpenQuickLook={() => onOpenQuickLook(selectedEntries[0].name)}
+              onOpenEdit={onOpenEdit}
+            />
+          </div>
         )}
 
         {selectedEntries.length > 1 && (
