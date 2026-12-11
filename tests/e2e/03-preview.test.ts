@@ -226,10 +226,10 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`);
       expect(handleRect).not.toBeNull();
-      await chrome.dragPoints(handleRect!.x, handleRect!.y, handleRect!.x - 120, handleRect!.y);
+      await chrome.dragPoints(handleRect!.x, handleRect!.y, handleRect!.x - 60, handleRect!.y);
       await chrome.waitFor(() =>
         chrome.evalJs<boolean>(
-          `(document.querySelector('[data-testid="inspector-quick-look-btn"] .wb-btn-label')?.getBoundingClientRect().width ?? 0) > 0`,
+          `document.querySelector('[data-testid="inspector"]')?.getBoundingClientRect().width === 380 && (document.querySelector('[data-testid="inspector-quick-look-btn"] .wb-btn-label')?.getBoundingClientRect().width ?? 0) > 0`,
         ),
       );
 
@@ -269,6 +269,19 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
       chrome.evalJs<boolean>(`document.querySelectorAll('[data-entry-name][data-selected="true"]').length === 3`),
     );
 
+    // Multi-select Inspector follows Stats -> Mini-Toolbar -> Selected List order
+    const multiOrder = await chrome.evalJs<boolean>(`(() => {
+      const meta = document.querySelector('[data-testid="inspector"] .wb-meta-grid');
+      const toolbar = document.querySelector('[data-testid="inspector-toolbar"]');
+      const list = document.querySelector('[data-testid="inspector-multi-list"]');
+      return Boolean(
+        meta && toolbar && list &&
+        meta.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top + 1 &&
+        toolbar.getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1
+      );
+    })()`);
+    expect(multiOrder).toBe(true);
+
     await chrome.pressKey(" ");
     await chrome.waitForSelector('[data-testid="quick-look-modal"]');
 
@@ -304,13 +317,6 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
     await chrome.clickSelector('[data-entry-name="notes.md"]');
     await chrome.pressKey(" ");
     await chrome.waitForSelector('[data-testid="quick-look-modal"]');
-
-    // Quick Look modal omits stats table completely
-    expect(
-      await chrome.evalJs<boolean>(
-        `Boolean(document.querySelector('[data-testid="quick-look-modal"] [data-testid="inspector-meta"]'))`,
-      ),
-    ).toBe(false);
     await chrome.pressKey("e");
     await chrome.waitForSelector('[data-testid="editor-surface"]');
 

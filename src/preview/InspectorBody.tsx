@@ -29,13 +29,13 @@ import {
 import { IMAGE_EAGER_MAX_BYTES, PreviewEngine, SLICE_BYTES, type LoadedSlice } from "./PreviewEngine";
 import { CodeSliceView, CsvTableView, JsonlTableView, MarkdownPreview } from "./StructuredViews";
 
+export type InspectorBodyMode = "inspector" | "idle-readme" | "quick-look";
+
 export interface InspectorBodyProps {
   store: WorkbenchStore;
   engine: PreviewEngine;
   entry: Entry;
-  inQuickLook?: boolean;
-  hideHeader?: boolean;
-  hideMeta?: boolean;
+  mode?: InspectorBodyMode;
   markdownTestId?: string;
   extraToolbarActions?: React.ReactNode;
   onOpenQuickLook?: () => void;
@@ -46,14 +46,15 @@ export function InspectorBody({
   store,
   engine,
   entry,
-  inQuickLook = false,
-  hideHeader = false,
-  hideMeta = false,
+  mode = "inspector",
   markdownTestId = "markdown-preview",
   extraToolbarActions,
   onOpenQuickLook,
   onOpenEdit,
 }: InspectorBodyProps) {
+  const inQuickLook = mode === "quick-look";
+  const showHeader = mode === "inspector";
+  const showMeta = mode === "inspector";
   const state = useWorkbenchState(store);
   const isDir = isDirEntry(entry);
   const entryPath = joinDirAndName(state.directory.href, entry.name);
@@ -241,7 +242,7 @@ export function InspectorBody({
           <FileCode size={28} color="var(--ink-muted)" />
           <div style={{ fontWeight: 500, color: "var(--ink-primary)" }}>Binary file</div>
           <div>
-            {formatBytes(entry.size)} · Use Download or Compute SHA-256 below.
+            {formatBytes(entry.size)} · {inQuickLook ? "Use Download above to save this file." : "Use Download or Compute SHA-256 above."}
           </div>
         </div>
       );
@@ -361,7 +362,7 @@ export function InspectorBody({
 
   return (
     <div className={inQuickLook ? "wb-ql-body-wrap" : "wb-inspector-body-wrap"}>
-      {!inQuickLook && !hideHeader && (
+      {showHeader && (
         <div className="wb-inspector-header">
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <EntryIcon entry={entry} size={15} />
@@ -373,7 +374,7 @@ export function InspectorBody({
       )}
 
       {/* Metadata Table (hidden in Quick Look and when parent renders directory-level stats) */}
-      {!inQuickLook && !hideMeta && (
+      {showMeta && (
         <div className="wb-meta-grid" data-testid="inspector-meta">
           <div className="wb-meta-key">Kind</div>
           <div className="wb-meta-val">{formatEntryKind(entry)}</div>

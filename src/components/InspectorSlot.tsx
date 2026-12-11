@@ -148,8 +148,7 @@ export function InspectorSlot({
                   store={store}
                   engine={engine}
                   entry={readmeEntry}
-                  hideHeader
-                  hideMeta
+                  mode="idle-readme"
                   markdownTestId="inspector-readme"
                   onOpenQuickLook={() => onOpenQuickLook(readmeEntry.name)}
                   onOpenEdit={onOpenEdit}
@@ -171,7 +170,7 @@ export function InspectorSlot({
             store={store}
             engine={engine}
             entry={singleEntry}
-            inQuickLook={false}
+            mode="inspector"
             extraToolbarActions={extraToolbarActions}
             onOpenQuickLook={() => onOpenQuickLook(singleEntry.name)}
             onOpenEdit={onOpenEdit}
@@ -245,7 +244,7 @@ export function InspectorSlot({
                 </div>
               </div>
             )}
-            <div style={{ padding: "8px 12px", display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
+            <div data-testid="inspector-multi-list" style={{ padding: "8px 12px", display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
               {selectedEntries.slice(0, 80).map((entry) => (
                 <div key={entry.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
                   <EntryIcon entry={entry} size={13} />

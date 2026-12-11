@@ -315,7 +315,7 @@ export function QuickLookModal({
             store={store}
             engine={quickLookEngine}
             entry={entry}
-            inQuickLook
+            mode="quick-look"
             onOpenEdit={() => onSetEditing(true)}
           />
         )}

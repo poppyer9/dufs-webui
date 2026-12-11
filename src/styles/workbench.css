@@ -489,13 +489,7 @@
 
 /* Ticket 03: Inspector Preview Stage, Quick Look, Structured Views & Light Editor */
 
-.wb-inspector-body-wrap {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
+.wb-inspector-body-wrap,
 .wb-ql-body-wrap {
   display: flex;
   flex-direction: column;
@@ -548,7 +542,7 @@
   font-size: 11.5px;
 }
 
-@container inspector (max-width: 379px) {
+@container inspector (max-width: 378px) {
   .wb-inspector-toolbar .wb-btn-label {
     display: none;
   }

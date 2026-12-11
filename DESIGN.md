@@ -27,16 +27,15 @@
 +--------------------+-------------------------------------------------------+----------------------+
 | Sidebar (204px)    | Directory Pane (flex: 1; min-width: 0)                | Inspector (320px)    |
 |                    |                                                       |                      |
-| Pinned Directories |  Name ↑                 Kind       Size     Modified  | Header + Slice/Raw   |
+| Pinned Directories |  Name ↑                 Kind       Size     Modified  | Header               |
 |  - Root (/)        |  ---------------------------------------------------  | -------------------- |
-|  - 2026-12-09-...  |  [dir] checkpoints      Folder  4 items  2026-12-09  | Preview Stage        |
-|                    |  [log] train-worker-0   log      4.8 GB  2026-12-09  | (190px-240px scroll) |
-| Folders            |  ...                                                  | -------------------- |
-|  > /               |                                                       | Metadata Table       |
-|    > runs          |  (or Tactile Icons Grid: minmax(164px, 1fr) tiles)    | (Kind/Size/Modified/ |
-|      > 2026-12-09  |                                                       |  Permissions/Hash)   |
-|                    |                                                       | -------------------- |
-|                    |                                                       | [Quick Look][Edit][↓]|
+|  - 2026-12-09-...  |  [dir] checkpoints      Folder  4 items  2026-12-09  | Metadata Table       |
+|                    |  [log] train-worker-0   log      4.8 GB  2026-12-09  | (Kind/Size/Modified/ |
+| Folders            |  ...                                                  |  Permissions/Hash)   |
+|  > /               |                                                       | -------------------- |
+|    > runs          |  (or Tactile Icons Grid: minmax(164px, 1fr) tiles)    | [QL][Edit][↓] [Modes]|
+|      > 2026-12-09  |                                                       | -------------------- |
+|                    |                                                       | Preview Stage (flex) |
 +--------------------+-------------------------------------------------------+----------------------+
 | Status Strip (26px): 9 items · 1 selected · auth: user [Logout]        [Uploading 1/3 · 68.4 MB/s] |
 +---------------------------------------------------------------------------------------------------+
@@ -50,7 +49,7 @@
 | **Tier 2 Action Bar** | `36px` fixed height | Full viewport width, `padding: 0 12px`, `gap: 8px` | Always visible | — |
 | **Sidebar** | `204px` width | User-resizable `160px–340px` (`4px` drag handle) | `Ctrl+B` or Tier 2 `Sidebar` button | `dufs_sidebar_open`, `dufs_sidebar_width` |
 | **Directory Pane** | `flex: 1` (`min-width: 0`) | Absorbs remaining viewport width | Never collapsed | `dufs_view_mode`, `dufs_sort` |
-| **Inspector** | `320px` width | User-resizable `280px–480px` (`4px` drag handle) | `Alt+I` / `Ctrl+I` or Tier 2 `Inspector` button | `dufs_inspector_open`, `dufs_inspector_width` |
+| **Inspector** | `320px` width | User-resizable `280px–640px` (`4px` drag handle) | `Alt+I` / `Ctrl+I` or Tier 2 `Inspector` button | `dufs_inspector_open`, `dufs_inspector_width` |
 | **Status Strip** | `26px` fixed height | Full viewport width, `padding: 0 12px` | Always visible | — |
 | **Responsive (< 960px)** | Stacked/overlay rails | **Sidebar** and **Inspector** collapse by default below `960px` and open as slide-over drawers so **Directory Pane** retains full width | Auto-collapse below `960px` | — |
 
@@ -148,7 +147,7 @@ All three **Inspector** states share one consistent vertical order (`Header` →
 - **State 1 — Single **Entry** (`1` selected):**
   - Header (`--bg-elevated`): **Entry** icon and bold filename.
   - **Metadata Table**: 2-column key-value grid (`Kind`, `Size`, `Modified`, `Permissions`, plus `Dimensions` or `Link type` for symlinks, and on-demand `Compute SHA-256` `?hash` button + monospace digest box).
-  - **Mini-Toolbar** (`--bg-elevated`): action buttons (`Quick Look`, `Edit`, `Download`, plus `Reveal in Directory` / `Copy Signed Link` when applicable) and conditional mode toggles (`Head` / `Tail` for sliceable text `> 64 KB`; `Format` / `Raw` for Markdown/JSON/JSONL/CSV/TSV). Uses CSS `@container inspector (max-width: 379px)` so action buttons collapse to icon-only with tooltips at narrow widths (`280px–379px`) and reveal full text labels when dragged wider (`>= 380px`).
+  - **Mini-Toolbar** (`--bg-elevated`): action buttons (`Quick Look`, `Edit`, `Download`, plus `Reveal in Directory` / `Copy Signed Link` when applicable) and conditional mode toggles (`Head` / `Tail` for sliceable text `> 64 KB`; `Format` / `Raw` for Markdown/JSON/JSONL/CSV/TSV). Uses CSS `@container inspector (max-width: 378px)` (accounting for the `1px` left border under `border-box`) so action buttons collapse to icon-only with tooltips at narrow widths (`280px–379px`) and reveal full text labels when dragged wider (`>= 380px`).
   - **Visual Preview Stage** (`flex: 1`, `--bg-surface`, scrollable): renders live preview (syntax-highlighted **Preview Slice**, Markdown, JSONL/CSV table, image `<= 10 MB`, `<video>`/`<audio>`, `<iframe>` PDF, or binary/dir hint).
 - **State 2 — Multi-Selection (`> 1` selected):**
   - Header (`N selected`), `Total size` row, responsive **Mini-Toolbar** (`Quick Look (N)`, `Download (N)`), and scrollable list of selected **Entries**.
