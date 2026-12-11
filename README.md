@@ -2,6 +2,8 @@
 
 A modern **web UI and custom `--assets` theme for [`dufs`](https://github.com/sigoden/dufs)** (`>= 0.47`). It turns stock `dufs` into a fast, desktop-style self-hosted file manager and remote file previewer with dark/light mode, 64 KB `Range` log slicing, drag-and-drop, and zero page reloads.
 
+**[Try the Live Demo →](https://poppyer9.github.io/dufs-webui/)** *(in-browser sandbox—edits stay local in memory)*
+
 ![dufs-webui dark-mode file manager UI for dufs showing folder tree, file list, and live JSON preview](docs/assets/workbench-demo.png)
 
 ## Quick Start (`dufs --assets`)

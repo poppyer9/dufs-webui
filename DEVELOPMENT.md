@@ -53,6 +53,7 @@ Developer guide for [`dufs-webui`](README.md): high-level architecture, reposito
 | [src/search/](src/search/) | Recursive `?q=` search modal |
 | [src/auth/](src/auth/) | Auth controls and `?tok` signed link generation |
 | [scripts/](scripts/) | Build post-processor ([`postbuild.ts`](scripts/postbuild.ts)), build epoch versioning ([`version.ts`](scripts/version.ts)), demo screenshot ([`demo_screen.sh`](scripts/demo_screen.sh)) |
+| [src/demo/](src/demo/) | In-memory `DemoDufsTransport` & seed workspace (bundled only in `build:demo` for GitHub Pages) |
 | [tests/](tests/) | Unit tests (`tests/unit`) and live `dufs` + headless Chrome CDP E2E tests (`tests/e2e`) |
 
 ## Build & Test
@@ -65,6 +66,7 @@ bun run dev          # Vite dev server
 bun run typecheck    # tsc --noEmit
 bun run test         # Unit tests (tests/unit)
 bun run build        # Vite build + scripts/postbuild.ts -> dist/
+bun run build:demo   # Standalone browser-sandbox build -> dist-demo/
 bun run test:e2e     # Headless Chrome E2E suite against live dufs (requires dist/)
 ```
 

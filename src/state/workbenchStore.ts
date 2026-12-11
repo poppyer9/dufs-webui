@@ -285,6 +285,7 @@ export interface WorkbenchStoreOptions {
   client?: DufsClient;
   storage?: StorageLike | null;
   pushHistory?: (url: string, dirHref: string) => void;
+  parsePopState?: (pathname: string, search: string) => string;
   setTitle?: (title: string) => void;
   viewportWidth?: number;
 }
@@ -293,6 +294,7 @@ export class WorkbenchStore {
   readonly client: DufsClient;
   private readonly storage: StorageLike | null;
   private readonly pushHistoryFn: (url: string, dirHref: string) => void;
+  private readonly parsePopStateFn: (pathname: string, search: string) => string;
   private readonly setTitleFn: (title: string) => void;
   private listeners = new Set<() => void>();
   private navAbort: AbortController | null = null;
@@ -309,6 +311,9 @@ export class WorkbenchStore {
           window.history.pushState({ dirHref }, "", url);
         }
       });
+    this.parsePopStateFn =
+      options?.parsePopState ??
+      ((pathname) => browserPathToDirHref(this.client.uriPrefix, pathname));
     this.setTitleFn =
       options?.setTitle ??
       ((title) => {
@@ -495,8 +500,13 @@ export class WorkbenchStore {
     await this.navigateTo(getParentDirHref(this.state.directory.href));
   }
 
-  async handlePopState(pathname: string): Promise<void> {
-    const dirHref = browserPathToDirHref(this.client.uriPrefix, pathname);
+  pushCurrentHistory(): void {
+    const dirHref = this.state.directory.href;
+    this.pushHistoryFn(this.client.dirUrl(dirHref), dirHref);
+  }
+
+  async handlePopState(pathname: string, search = ""): Promise<void> {
+    const dirHref = this.parsePopStateFn(pathname, search);
     await this.navigateTo(dirHref, { pushHistory: false });
   }
 

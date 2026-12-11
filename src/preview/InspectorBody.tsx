@@ -58,7 +58,8 @@ export function InspectorBody({
   const state = useWorkbenchState(store);
   const isDir = isDirEntry(entry);
   const entryPath = joinDirAndName(state.directory.href, entry.name);
-  const entryUrl = store.client.entryUrl(state.directory.href, entry.name, isDir);
+  const mediaUrl = isDir ? "" : store.client.mediaUrl(state.directory.href, entry.name);
+  const downloadUrl = store.client.downloadUrl(state.directory.href, entry.name, isDir);
   const category = classifyEntryPreview(entry);
   const language = getHighlightLanguage(entry.name);
 
@@ -203,7 +204,7 @@ export function InspectorBody({
       return (
         <div className="wb-media-stage" data-testid="image-preview">
           <img
-            src={entryUrl}
+            src={mediaUrl}
             alt={entry.name}
             onLoad={(e) =>
               setImageDimensions({
@@ -219,7 +220,7 @@ export function InspectorBody({
     if (category === "video") {
       return (
         <div className="wb-media-stage" data-testid="video-preview">
-          <video controls preload="metadata" src={entryUrl} />
+          <video controls preload="metadata" src={mediaUrl} />
         </div>
       );
     }
@@ -227,13 +228,13 @@ export function InspectorBody({
     if (category === "audio") {
       return (
         <div className="wb-media-stage" data-testid="audio-preview" style={{ padding: 16 }}>
-          <audio controls preload="metadata" src={entryUrl} style={{ width: "100%" }} />
+          <audio controls preload="metadata" src={mediaUrl} style={{ width: "100%" }} />
         </div>
       );
     }
 
     if (category === "pdf") {
-      return <iframe className="wb-pdf-frame" src={entryUrl} title={entry.name} data-testid="pdf-preview" />;
+      return <iframe className="wb-pdf-frame" src={mediaUrl} title={entry.name} data-testid="pdf-preview" />;
     }
 
     if (category === "binary" || (slice && slice.isBinary)) {
@@ -483,8 +484,8 @@ export function InspectorBody({
                 <a
                   className="wb-btn"
                   data-testid="inspector-download-btn"
-                  href={isDir ? `${entryUrl}?zip` : entryUrl}
-                  download={isDir ? undefined : entry.name}
+                  href={downloadUrl}
+                  download={isDir ? `${entry.name}.zip` : entry.name}
                   title={isDir ? "Download .zip" : `Download (${formatBytes(entry.size)})`}
                   aria-label={isDir ? "Download .zip" : `Download (${formatBytes(entry.size)})`}
                 >

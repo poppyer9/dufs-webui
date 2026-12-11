@@ -724,6 +724,7 @@ export function DirectoryPane({
                 {visibleEntries.slice(gridWindow.startIndex, gridWindow.endIndex).map((entry) => {
                   const isDir = isDirEntry(entry);
                   const entryUrl = store.client.entryUrl(state.directory.href, entry.name, isDir);
+                  const thumbUrl = isDir ? "" : store.client.mediaUrl(state.directory.href, entry.name);
                   const selected = state.selection.selectedNames.has(entry.name);
                   const focused = state.selection.focusedName === entry.name;
                   const isCut = Boolean(cutNames?.has(entry.name));
@@ -748,7 +749,7 @@ export function DirectoryPane({
                       onDragStart={(e) => handleEntryDragStart(e, entry)}
                       {...subdirDropProps(entry)}
                     >
-                      <LazyThumb entry={entry} url={entryUrl} />
+                      <LazyThumb entry={entry} url={thumbUrl} />
                       {isRenaming && onCommitRename && onCancelRename ? (
                         <InlineRenameInput
                           entry={entry}

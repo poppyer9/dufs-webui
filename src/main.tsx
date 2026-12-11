@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import "./styles/workbench.css";
 import { App } from "./App";
+import { DufsClient, normalizeDirPath } from "./api/dufsClient";
 import { WorkbenchStore } from "./state/workbenchStore";
 
 function readIndexDataPayload(): string | null {
@@ -13,13 +14,45 @@ function readIndexDataPayload(): string | null {
   return text;
 }
 
+function readDemoPath(search: string): string {
+  const raw = new URLSearchParams(search).get("path");
+  return raw ? normalizeDirPath(raw) : "/";
+}
+
+async function createStore(): Promise<{ store: WorkbenchStore; initialPath: string | null }> {
+  if (import.meta.env.MODE === "demo") {
+    try {
+      if (!localStorage.getItem("dufs_pinned_dirs")) {
+        localStorage.setItem("dufs_pinned_dirs", JSON.stringify(["/", "/experiments/run-04-distill"]));
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    const { DemoDufsTransport } = await import("./demo/demoTransport");
+    const client = new DufsClient({ transport: new DemoDufsTransport() });
+    const store = new WorkbenchStore({
+      client,
+      pushHistory: (_url, dirHref) => {
+        if (typeof window === "undefined" || !window.history?.pushState) return;
+        const base = window.location.pathname;
+        const nextUrl = dirHref === "/" ? base : `${base}?path=${encodeURIComponent(dirHref)}`;
+        window.history.pushState({ dirHref }, "", nextUrl);
+      },
+      parsePopState: (_pathname, search) => readDemoPath(search),
+    });
+    return { store, initialPath: readDemoPath(window.location.search) };
+  }
+
+  return { store: new WorkbenchStore(), initialPath: null };
+}
+
 async function boot() {
-  const store = new WorkbenchStore();
-  const payload = readIndexDataPayload();
+  const { store, initialPath } = await createStore();
+  const payload = initialPath ? null : readIndexDataPayload();
   if (payload) {
     await store.hydrateFromBase64(payload);
   } else {
-    await store.navigateTo(window.location.pathname || "/", { pushHistory: false });
+    await store.navigateTo(initialPath ?? (window.location.pathname || "/"), { pushHistory: false });
   }
 
   const rootEl = document.getElementById("root");

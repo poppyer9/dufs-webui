@@ -5,7 +5,7 @@ import { formatBuildVersion } from "./scripts/version.ts";
 
 const buildVersion = formatBuildVersion(pkg.version);
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     {
@@ -20,8 +20,8 @@ export default defineConfig({
   },
   base: "./",
   build: {
-    outDir: "dist",
+    outDir: mode === "demo" ? "dist-demo" : "dist",
     emptyOutDir: true,
     assetsDir: "assets",
   },
-});
+}));

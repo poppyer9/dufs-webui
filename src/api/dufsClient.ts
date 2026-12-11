@@ -1,3 +1,5 @@
+import type { TransferTransport } from "../transfers/transferQueue";
+
 export type DataKind = "Index" | "Edit" | "View";
 export type PathType = "Dir" | "SymlinkDir" | "File" | "SymlinkFile";
 
@@ -123,6 +125,9 @@ export function formatDufsErrorMessage(err: unknown): string {
 
 export interface DufsTransport {
   request(url: string, init?: RequestInit): Promise<Response>;
+  resolveMediaUrl?(entryPath: string): string | undefined;
+  resolveDownloadUrl?(entryPath: string, isDir: boolean): string | undefined;
+  transferTransport?: TransferTransport;
 }
 
 export class FetchDufsTransport implements DufsTransport {
@@ -403,12 +408,28 @@ export class DufsClient {
     this.transport = options?.transport ?? new FetchDufsTransport();
   }
 
+  get transferTransport(): TransferTransport | undefined {
+    return this.transport.transferTransport;
+  }
+
   dirUrl(dirHref: string): string {
     return buildDirUrl(this.uriPrefix, dirHref);
   }
 
   entryUrl(dirHref: string, name: string, isDir = false): string {
     return buildEntryUrl(this.uriPrefix, dirHref, name, isDir);
+  }
+
+  mediaUrl(dirHref: string, name: string): string {
+    const resolved = this.transport.resolveMediaUrl?.(joinDirAndName(dirHref, name));
+    return resolved ?? this.entryUrl(dirHref, name, false);
+  }
+
+  downloadUrl(dirHref: string, name: string, isDir = false): string {
+    const resolved = this.transport.resolveDownloadUrl?.(joinDirAndName(dirHref, name), isDir);
+    if (resolved) return resolved;
+    const baseUrl = this.entryUrl(dirHref, name, isDir);
+    return isDir ? `${baseUrl}?zip` : baseUrl;
   }
 
   private async getJson<T>(url: string, signal?: AbortSignal): Promise<T> {

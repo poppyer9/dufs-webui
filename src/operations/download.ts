@@ -22,10 +22,10 @@ export function buildDownloadTargets(
   for (const entry of entries) {
     const isDir = isDirEntry(entry);
     if (isDir && !allowArchive) continue;
-    const baseUrl = client.entryUrl(dirHref, entry.name, isDir);
+    const url = client.downloadUrl(dirHref, entry.name, isDir);
     const { name: baseName } = splitParentAndName(joinDirAndName(dirHref, entry.name));
     targets.push({
-      url: isDir ? `${baseUrl}?zip` : baseUrl,
+      url,
       filename: isDir ? `${baseName || "archive"}.zip` : baseName,
       isDir,
     });

@@ -141,6 +141,7 @@ export function App({ store }: { store: WorkbenchStore }) {
   const transferQueue = useMemo(
     () =>
       new TransferQueue(store.client, {
+        transport: store.client.transferTransport,
         onDirectorySettled: (settledDir) => {
           const curDir = store.getState().directory.href;
           store.refreshExpandedTree({ skipDir: curDir === settledDir ? curDir : undefined });
@@ -239,17 +240,13 @@ export function App({ store }: { store: WorkbenchStore }) {
   useEffect(() => {
     const onPopState = () => {
       if (editorDirtyRef.current && !window.confirm("You have unsaved changes. Leave this page anyway?")) {
-        window.history.pushState(
-          { dirHref: store.getState().directory.href },
-          "",
-          store.client.dirUrl(store.getState().directory.href),
-        );
+        store.pushCurrentHistory();
         return;
       }
       setQuickLook({ open: false, activeName: null, editing: false });
       setRenamingName(null);
       setContextMenu(null);
-      void store.handlePopState(window.location.pathname);
+      void store.handlePopState(window.location.pathname, window.location.search);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -1393,6 +1390,16 @@ export function App({ store }: { store: WorkbenchStore }) {
                   ? `prefix: ${state.directory.uri_prefix}`
                   : ""}
           </span>
+          {import.meta.env.MODE === "demo" && (
+            <span
+              className="wb-badge"
+              data-testid="demo-badge"
+              title="In-browser sandbox (changes stay in memory)"
+              style={{ color: "var(--accent-blue)" }}
+            >
+              demo
+            </span>
+          )}
           <span
             className="wb-badge"
             data-testid="app-version"
