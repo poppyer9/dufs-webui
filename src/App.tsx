@@ -75,6 +75,7 @@ import { QuickLookModal } from "./preview/QuickLookModal";
 import { RecursiveSearchModal } from "./search/RecursiveSearchModal";
 import { resolveSearchHitReveal } from "./search/searchUtils";
 import { useWorkbenchState, type WorkbenchStore } from "./state/workbenchStore";
+import { APP_VERSION } from "./lib/version";
 import {
   TransferDrawer,
   TransferStatusPill,
@@ -1396,6 +1397,13 @@ export function App({ store }: { store: WorkbenchStore }) {
                 : state.directory.uri_prefix !== "/"
                   ? `prefix: ${state.directory.uri_prefix}`
                   : ""}
+          </span>
+          <span
+            data-testid="app-version"
+            title={`dufs-webui ${APP_VERSION}`}
+            style={{ color: "var(--ink-muted)" }}
+          >
+            v{APP_VERSION}
           </span>
         </div>
       </footer>

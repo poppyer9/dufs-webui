@@ -1,8 +1,23 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import pkg from "./package.json" with { type: "json" };
+import { formatBuildVersion } from "./scripts/version.ts";
+
+const buildVersion = formatBuildVersion(pkg.version);
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "dufs-webui-version",
+      transformIndexHtml(html) {
+        return html.replaceAll("__APP_VERSION__", buildVersion);
+      },
+    },
+  ],
+  define: {
+    __APP_VERSION__: JSON.stringify(buildVersion),
+  },
   base: "./",
   build: {
     outDir: "dist",

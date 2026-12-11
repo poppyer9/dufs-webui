@@ -223,6 +223,26 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     const renderedRows = await chrome.evalJs<number>(`document.querySelectorAll('.wb-entry-row').length`);
     expect(renderedRows).toBeGreaterThan(10);
     expect(renderedRows).toBeLessThan(80);
+
+    // Verify build-epoch version (0.1.<epoch>) and live favicon assets under root dufs
+    const rootMetaVer = await chrome.evalJs<string>(
+      `document.querySelector('meta[name="app-version"]')?.getAttribute('content') ?? ''`,
+    );
+    expect(rootMetaVer).toMatch(/^0\.1\.\d{10,}$/);
+    const rootUiVer = await chrome.evalJs<string>(
+      `document.querySelector('[data-testid="app-version"]')?.textContent?.trim() ?? ''`,
+    );
+    expect(rootUiVer).toBe(`v${rootMetaVer}`);
+    const rootIcons = await chrome.evalJs<string[]>(
+      `Array.from(document.querySelectorAll('link[rel="icon"]')).map((l) => l.href)`,
+    );
+    expect(rootIcons.length).toBe(2);
+    for (const iconUrl of rootIcons) {
+      const res = await fetch(iconUrl);
+      expect(res.status).toBe(200);
+      expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(100);
+    }
+
     expect(chrome.exceptions).toEqual([]);
   }, 30_000);
 
@@ -231,6 +251,17 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     await chrome.navigate(dufsPrefix.baseUrl);
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/sub/");
     await chrome.waitForSelector('[data-entry-name="docs"]');
+
+    const prefixIcons = await chrome.evalJs<string[]>(
+      `Array.from(document.querySelectorAll('link[rel="icon"]')).map((l) => l.href)`,
+    );
+    expect(prefixIcons.length).toBe(2);
+    for (const iconUrl of prefixIcons) {
+      expect(iconUrl).toContain("/sub/");
+      const res = await fetch(iconUrl);
+      expect(res.status).toBe(200);
+      expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(100);
+    }
 
     await chrome.dblClickSelector('[data-entry-name="docs"]');
     await chrome.waitForSelector('[data-entry-name="guide.md"]');
