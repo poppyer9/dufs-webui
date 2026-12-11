@@ -1,10 +1,23 @@
+<div align="center">
+
 # dufs-webui
 
-A modern **web UI and custom `--assets` theme for [`dufs`](https://github.com/sigoden/dufs)** (`>= 0.47`). It turns stock `dufs` into a fast, desktop-style self-hosted file manager and remote file previewer with dark/light mode, 64 KB `Range` log slicing, drag-and-drop, and zero page reloads.
+**Modern web UI and custom `--assets` theme for [`dufs`](https://github.com/sigoden/dufs) (`>= 0.47`)**  
+Desktop-style self-hosted file manager and remote file previewer with dark/light mode, 64 KB `Range` log slicing, drag-and-drop, and zero page reloads.
 
-**[Try the Live Demo →](https://poppyer9.github.io/dufs-webui/)** *(in-browser sandbox—edits stay local in memory)*
+<p>
+  <a href="https://poppyer9.github.io/dufs-webui/">
+    <img src="https://img.shields.io/badge/%E2%96%B6%20TRY%20LIVE%20DEMO-2563eb?style=for-the-badge" alt="Try Live Demo" />
+  </a>
+</p>
 
-![dufs-webui dark-mode file manager UI for dufs showing folder tree, file list, and live JSON preview](docs/assets/workbench-demo.png)
+[![dufs-webui dark-mode file manager UI for dufs showing folder tree, file list, and live JSON preview](docs/assets/workbench-demo.png)](https://poppyer9.github.io/dufs-webui/)
+
+</div>
+
+> [!TIP]
+> **[Launch the interactive demo →](https://poppyer9.github.io/dufs-webui/)**  
+> Runs in an isolated in-memory browser sandbox (no install needed, resets on reload). Try clicking `train-worker-0.log` for 64 KB `Range` head/tail slicing, `Space` for Quick Look, `E` to edit, `F2` to rename, or downloading folders as `.zip`.
 
 ## Quick Start (`dufs --assets`)
 
