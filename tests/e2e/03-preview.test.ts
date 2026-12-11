@@ -92,12 +92,33 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
     try {
       await chrome.navigate(dufs.baseUrl);
 
-      // Idle Inspector renders README.md sanitized by DOMPurify
+      // Idle Inspector renders README.md sanitized by DOMPurify with mini-toolbar and unified surface background
       await chrome.waitForSelector('[data-testid="inspector-readme"] h1');
       const readmeText = await chrome.evalJs<string>(`document.querySelector('[data-testid="inspector-readme"]').innerText`);
       expect(readmeText).toContain("Project Notes");
       expect(await chrome.evalJs<unknown>("window.__xssImgFired")).toBeUndefined();
       expect(await chrome.evalJs<unknown>("window.__xssScriptFired")).toBeUndefined();
+
+      const idleLayout = await chrome.evalJs<{
+        hasToolbar: boolean;
+        toolbarAbovePreview: boolean;
+        sameBackground: boolean;
+      }>(`(() => {
+        const inspector = document.querySelector('[data-testid="inspector"]');
+        const toolbar = document.querySelector('[data-testid="inspector-toolbar"]');
+        const preview = document.querySelector('[data-testid="preview-stage"]');
+        if (!inspector || !toolbar || !preview) return { hasToolbar: false, toolbarAbovePreview: false, sameBackground: false };
+        return {
+          hasToolbar: Boolean(toolbar.querySelector('[data-testid="inspector-quick-look-btn"]')),
+          toolbarAbovePreview: toolbar.getBoundingClientRect().bottom <= preview.getBoundingClientRect().top + 1,
+          sameBackground: getComputedStyle(preview).backgroundColor === getComputedStyle(inspector).backgroundColor,
+        };
+      })()`);
+      expect(idleLayout).toEqual({
+        hasToolbar: true,
+        toolbarAbovePreview: true,
+        sameBackground: true,
+      });
 
       // 5 MB log file -> 206 Partial Content (65536 bytes), Head -> Tail -> Load Earlier
       responses.length = 0;
@@ -178,6 +199,40 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
       await chrome.clickSelector('[data-entry-name="empty.txt"]');
       await chrome.waitForSelector('[data-testid="empty-file-preview"]');
 
+      // Verify single-entry layout order (Stats -> Mini-Toolbar -> Preview) and responsive icon/label toggle on divider drag
+      const narrowLayout = await chrome.evalJs<{
+        metaAboveToolbar: boolean;
+        toolbarAbovePreview: boolean;
+        labelWidthNarrow: number;
+      }>(`(() => {
+        const meta = document.querySelector('[data-testid="inspector-meta"]');
+        const toolbar = document.querySelector('[data-testid="inspector-toolbar"]');
+        const preview = document.querySelector('[data-testid="preview-stage"]');
+        const label = document.querySelector('[data-testid="inspector-quick-look-btn"] .wb-btn-label');
+        return {
+          metaAboveToolbar: Boolean(meta && toolbar && meta.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top + 1),
+          toolbarAbovePreview: Boolean(toolbar && preview && toolbar.getBoundingClientRect().bottom <= preview.getBoundingClientRect().top + 1),
+          labelWidthNarrow: label ? label.getBoundingClientRect().width : -1,
+        };
+      })()`);
+      expect(narrowLayout.metaAboveToolbar).toBe(true);
+      expect(narrowLayout.toolbarAbovePreview).toBe(true);
+      expect(narrowLayout.labelWidthNarrow).toBe(0);
+
+      const handleRect = await chrome.evalJs<{ x: number; y: number } | null>(`(() => {
+        const h = document.querySelector('[title="Resize Inspector"]');
+        if (!h) return null;
+        const r = h.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      expect(handleRect).not.toBeNull();
+      await chrome.dragPoints(handleRect!.x, handleRect!.y, handleRect!.x - 120, handleRect!.y);
+      await chrome.waitFor(() =>
+        chrome.evalJs<boolean>(
+          `(document.querySelector('[data-testid="inspector-quick-look-btn"] .wb-btn-label')?.getBoundingClientRect().width ?? 0) > 0`,
+        ),
+      );
+
       // Compute SHA-256 via ?hash
       await chrome.clickSelector('[data-entry-name="notes.md"]');
       await chrome.waitForSelector('[data-testid="compute-hash-btn"]');
@@ -217,6 +272,13 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
     await chrome.pressKey(" ");
     await chrome.waitForSelector('[data-testid="quick-look-modal"]');
 
+    // Quick Look modal omits stats table completely
+    expect(
+      await chrome.evalJs<boolean>(
+        `Boolean(document.querySelector('[data-testid="quick-look-modal"] [data-testid="inspector-meta"]'))`,
+      ),
+    ).toBe(false);
+
     const pos1 = await chrome.evalJs<string>(`document.querySelector('[data-testid="quick-look-position"]').innerText`);
     expect(pos1).toBe("3 of 3 selected");
 
@@ -242,6 +304,13 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
     await chrome.clickSelector('[data-entry-name="notes.md"]');
     await chrome.pressKey(" ");
     await chrome.waitForSelector('[data-testid="quick-look-modal"]');
+
+    // Quick Look modal omits stats table completely
+    expect(
+      await chrome.evalJs<boolean>(
+        `Boolean(document.querySelector('[data-testid="quick-look-modal"] [data-testid="inspector-meta"]'))`,
+      ),
+    ).toBe(false);
     await chrome.pressKey("e");
     await chrome.waitForSelector('[data-testid="editor-surface"]');
 

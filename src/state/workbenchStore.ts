@@ -11,6 +11,9 @@ import {
   type Entry,
 } from "../api/dufsClient";
 
+export const INSPECTOR_MIN_WIDTH = 280;
+export const INSPECTOR_MAX_WIDTH = 640;
+
 export type ViewMode = "details" | "icons";
 export type SortKey = "name" | "size" | "mtime";
 export type ThemeMode = "dark" | "light";
@@ -292,7 +295,7 @@ export class WorkbenchStore {
       sidebarOpen: narrow ? false : readBoolPref(this.storage, "dufs_sidebar_open", true),
       sidebarWidth: readNumberPref(this.storage, "dufs_sidebar_width", 204, 160, 340),
       inspectorOpen: narrow ? false : readBoolPref(this.storage, "dufs_inspector_open", true),
-      inspectorWidth: readNumberPref(this.storage, "dufs_inspector_width", 320, 280, 480),
+      inspectorWidth: readNumberPref(this.storage, "dufs_inspector_width", 320, INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH),
       pinnedDirs: savedPins.length > 0 ? savedPins.map(normalizeDirPath) : ["/"],
       expandedTreePaths: new Set<string>(),
       treeChildren: {},
@@ -554,7 +557,7 @@ export class WorkbenchStore {
   }
 
   setInspectorWidth(width: number): void {
-    const clamped = Math.max(280, Math.min(480, Math.round(width)));
+    const clamped = Math.max(INSPECTOR_MIN_WIDTH, Math.min(INSPECTOR_MAX_WIDTH, Math.round(width)));
     this.persist("dufs_inspector_width", String(clamped));
     this.emit({ inspectorWidth: clamped });
   }

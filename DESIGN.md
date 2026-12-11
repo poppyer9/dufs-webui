@@ -137,25 +137,28 @@ Themes follow OS `prefers-color-scheme` on first visit and persist explicit over
     - Files `> 2 MB` or non-image files render crisp `30px` semantic file/folder icons (plus symlink badge when applicable).
   - Below the stage: truncated filename (`12.5px`, `font-weight: 500`) and size (`11px`, `tabular-nums`).
 
-### 5.4 Inspector (`320px` Metadata-First Right Rail)
+### 5.4 Inspector (`320px` Default, `280px–640px` Resizable Right Rail)
+
+All three **Inspector** states share one consistent vertical order (`Header` → `Stats` → `Mini-Toolbar` → `Content / Preview`) over the same `--bg-surface` canvas:
 
 - **State 0 — Idle (`0` **Entries** selected):**
-  - Header showing current **Directory** path, item counts, total bytes, effective permissions (`read-write` / `append-only` / `read-only`), and `Download .zip`.
-  - Automatically renders `README.md` (sanitized Markdown) when present in the **Directory**, or a concise keyboard cue otherwise.
+  - Header showing current **Directory** path and `Download .zip`.
+  - Directory **Stats** table (`Folders`, `Files`, `Total size`, `Access`).
+  - When `README.md` is present: slim `README.md` section title, the unified **Mini-Toolbar** (`Quick Look`, `Edit`, `Download`, `Formatted`/`Raw`), and the full-height (`flex: 1`) sanitized Markdown **Preview Stage** (`--bg-surface`). Otherwise a concise keyboard cue.
 - **State 1 — Single **Entry** (`1` selected):**
-  - Top bar (`--bg-elevated`): **Entry** icon, bold filename, and conditional mode buttons (`Head` / `Tail` / `More` for sliceable text `> 64 KB`; `Formatted` / `Raw` for Markdown/JSON/JSONL/CSV/TSV).
-  - **Visual Preview Stage** (`height: 190px–240px`, scrollable, `border-bottom: 1px solid var(--border-hairline)`): renders live preview (syntax-highlighted **Preview Slice**, Markdown, JSONL/CSV table, image `<= 10 MB`, `<video>`/`<audio>`, `<iframe/object>` PDF, or binary/dir hint).
-  - **Metadata Table**: 2-column key-value grid (`Kind`, `Size`, `Modified`, `Permissions`, plus `Dimensions` or `Target` for symlinks). Includes on-demand `Compute SHA-256` (`?hash`) button + monospace digest box, and amber `Protected` / `readonly_descendant` badge when restricted.
-  - **Bottom Action Bar** (`--bg-elevated`, `border-top: 1px solid var(--border-hairline)`): `Quick Look (Space)` (active accent), `Edit (E)` (when writable text `<= 4 MB`), and `Download (<size>)`.
+  - Header (`--bg-elevated`): **Entry** icon and bold filename.
+  - **Metadata Table**: 2-column key-value grid (`Kind`, `Size`, `Modified`, `Permissions`, plus `Dimensions` or `Link type` for symlinks, and on-demand `Compute SHA-256` `?hash` button + monospace digest box).
+  - **Mini-Toolbar** (`--bg-elevated`): action buttons (`Quick Look`, `Edit`, `Download`, plus `Reveal in Directory` / `Copy Signed Link` when applicable) and conditional mode toggles (`Head` / `Tail` for sliceable text `> 64 KB`; `Format` / `Raw` for Markdown/JSON/JSONL/CSV/TSV). Uses CSS `@container inspector (max-width: 379px)` so action buttons collapse to icon-only with tooltips at narrow widths (`280px–379px`) and reveal full text labels when dragged wider (`>= 380px`).
+  - **Visual Preview Stage** (`flex: 1`, `--bg-surface`, scrollable): renders live preview (syntax-highlighted **Preview Slice**, Markdown, JSONL/CSV table, image `<= 10 MB`, `<video>`/`<audio>`, `<iframe>` PDF, or binary/dir hint).
 - **State 2 — Multi-Selection (`> 1` selected):**
-  - Selected count, combined byte total, `Quick Look subset (N)`, `Download (N)`, and scrollable list of selected **Entries**.
+  - Header (`N selected`), `Total size` row, responsive **Mini-Toolbar** (`Quick Look (N)`, `Download (N)`), and scrollable list of selected **Entries**.
 
 ### 5.5 Quick Look Modal & Light Editor Seam
 
 - **Quick Look (`Spacebar` or double-click file):**
   - Backdrop `rgba(0, 0, 0, 0.58)`; modal `width: min(980px, 92vw)`, `height: min(660px, 84vh)`, `border-radius: 8px`, `box-shadow: var(--shadow-modal)`.
-  - `40px` modal header: **Entry** icon, filename, position badge (`(4 of 9)` or `(2 of 5 selected)`), keyboard cues (`↑ ↓ step · Space close`), and close `X` button.
-  - Body renders `InspectorBody` with `inQuickLook={true}` (**no** duplicate `Quick Look` button inside the modal), preserving `Head 64 KB` / `Tail 64 KB` / `Load More`, `Formatted` / `Raw`, and `Edit (E)`.
+  - `40px` modal header: **Entry** icon, filename, position badge (`(4 of 9)` or `(2 of 5 selected)`), keyboard cues (`↑ ↓ step · E edit · Space close`), and close `X` button.
+  - Body renders `InspectorBody` with `inQuickLook={true}` (**no** metadata stats table and **no** duplicate `Quick Look` button inside the modal), preserving a slim top **Mini-Toolbar** (`Edit`, `Download`, `Head 64 KB` / `Tail 64 KB`, `Formatted` / `Raw`) and full-height (`flex: 1`, `--bg-surface`) **Visual Preview Stage**.
 - **Editor (`<EditorSurface />`):**
   - Replaces **Quick Look** body when `E` or *Edit* is pressed (or via `?edit` deep link).
   - Top strip displays filename, dirty indicator (`• Modified`), `Save changes (Ctrl+S)`, and `Exit Edit`.

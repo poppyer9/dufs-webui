@@ -357,4 +357,20 @@ describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", (
 
     expect(() => rewriteDistHtml("<html><body>no template</body></html>")).toThrow();
   });
+
+  test("clamps inspectorWidth between 280 and 640 px", () => {
+    const store = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/" }),
+    });
+    expect(store.getState().inspectorWidth).toBe(320);
+
+    store.setInspectorWidth(200);
+    expect(store.getState().inspectorWidth).toBe(280);
+
+    store.setInspectorWidth(560);
+    expect(store.getState().inspectorWidth).toBe(560);
+
+    store.setInspectorWidth(800);
+    expect(store.getState().inspectorWidth).toBe(640);
+  });
 });

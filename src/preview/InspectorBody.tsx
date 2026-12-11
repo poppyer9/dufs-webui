@@ -34,6 +34,10 @@ export interface InspectorBodyProps {
   engine: PreviewEngine;
   entry: Entry;
   inQuickLook?: boolean;
+  hideHeader?: boolean;
+  hideMeta?: boolean;
+  markdownTestId?: string;
+  extraToolbarActions?: React.ReactNode;
   onOpenQuickLook?: () => void;
   onOpenEdit?: (entry: Entry) => void;
 }
@@ -43,6 +47,10 @@ export function InspectorBody({
   engine,
   entry,
   inQuickLook = false,
+  hideHeader = false,
+  hideMeta = false,
+  markdownTestId = "markdown-preview",
+  extraToolbarActions,
   onOpenQuickLook,
   onOpenEdit,
 }: InspectorBodyProps) {
@@ -303,7 +311,7 @@ export function InspectorBody({
         <>
           {sliceBanner}
           <div style={{ padding: 12 }}>
-            <MarkdownPreview markdown={slice.text} />
+            <MarkdownPreview markdown={slice.text} testId={markdownTestId} />
           </div>
         </>
       );
@@ -345,10 +353,15 @@ export function InspectorBody({
     return <CodeSliceView text={slice.text} language={language} />;
   };
 
+  const showQuickLookBtn = !inQuickLook && Boolean(onOpenQuickLook);
+  const showEditBtn = Boolean(onOpenEdit && canEdit);
+  const showDownloadBtn = !isDir || state.directory.allow_archive;
+  const hasActionButtons = showQuickLookBtn || showEditBtn || showDownloadBtn || Boolean(extraToolbarActions);
+  const hasToolbar = hasActionButtons || canSliceHeadTail || showFormattedToggle;
+
   return (
     <div className={inQuickLook ? "wb-ql-body-wrap" : "wb-inspector-body-wrap"}>
-      {/* Header + Slice/Raw controls */}
-      {!inQuickLook && (
+      {!inQuickLook && !hideHeader && (
         <div className="wb-inspector-header">
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <EntryIcon entry={entry} size={15} />
@@ -359,61 +372,195 @@ export function InspectorBody({
         </div>
       )}
 
-      {(canSliceHeadTail || showFormattedToggle) && (
-        <div className="wb-preview-controls">
-          {canSliceHeadTail && (
-            <div className="wb-toolbar-group">
-              <button
-                type="button"
-                className="wb-btn"
-                style={{ height: 22, fontSize: 11 }}
-                data-testid="slice-head-btn"
-                data-active={sliceMode === "head"}
-                onClick={() => {
-                  if (isLogFile) engine.stickyLogTail = false;
-                  setSliceMode("head");
-                }}
-              >
-                Head 64 KB
-              </button>
-              <button
-                type="button"
-                className="wb-btn"
-                style={{ height: 22, fontSize: 11 }}
-                data-testid="slice-tail-btn"
-                data-active={sliceMode === "tail"}
-                onClick={() => {
-                  if (isLogFile) engine.stickyLogTail = true;
-                  setSliceMode("tail");
-                }}
-              >
-                Tail 64 KB
-              </button>
+      {/* Metadata Table (hidden in Quick Look and when parent renders directory-level stats) */}
+      {!inQuickLook && !hideMeta && (
+        <div className="wb-meta-grid" data-testid="inspector-meta">
+          <div className="wb-meta-key">Kind</div>
+          <div className="wb-meta-val">{formatEntryKind(entry)}</div>
+
+          <div className="wb-meta-key">Size</div>
+          <div className="wb-meta-val mono tabular">{formatEntrySize(entry)}</div>
+
+          <div className="wb-meta-key">Modified</div>
+          <div className="wb-meta-val mono tabular">{formatTimestamp(entry.mtime)}</div>
+
+          <div className="wb-meta-key">Permissions</div>
+          <div className="wb-meta-val" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span>{formatAccessLabel(entry)}</span>
+            {(entry.readonly_descendant || !entry.allow_upload || !entry.allow_delete) && (
+              <span className="wb-badge" style={{ color: "var(--accent-amber)", gap: 3 }}>
+                <ShieldAlert size={10} />
+                {entry.readonly_descendant ? "readonly_descendant" : "protected"}
+              </span>
+            )}
+          </div>
+
+          {isSymlinkEntry(entry) && (
+            <>
+              <div className="wb-meta-key">Link type</div>
+              <div className="wb-meta-val" style={{ color: "var(--accent-purple)" }}>
+                {entry.path_type}
+              </div>
+            </>
+          )}
+
+          {imageDimensions && (
+            <>
+              <div className="wb-meta-key">Dimensions</div>
+              <div className="wb-meta-val mono tabular">
+                {imageDimensions.w} × {imageDimensions.h} px
+              </div>
+            </>
+          )}
+
+          {!isDir && (
+            <>
+              <div className="wb-meta-key">SHA-256</div>
+              <div className="wb-meta-val">
+                {hashDigest ? (
+                  <code className="mono" data-testid="hash-digest" style={{ fontSize: 11, wordBreak: "break-all" }}>
+                    {hashDigest}
+                  </code>
+                ) : hashError ? (
+                  <span style={{ color: "var(--ink-secondary)" }} data-testid="hash-error">
+                    {hashError}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    style={{ height: 22, fontSize: 11 }}
+                    data-testid="compute-hash-btn"
+                    disabled={hashLoading}
+                    onClick={() => void handleComputeHash()}
+                  >
+                    <Hash size={11} />
+                    {hashLoading ? "Computing…" : "Compute SHA-256"}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Mini-Toolbar between stats and preview */}
+      {hasToolbar && (
+        <div className="wb-inspector-toolbar" data-testid="inspector-toolbar">
+          {hasActionButtons && (
+            <div className="wb-inspector-toolbar-actions">
+              {showQuickLookBtn && onOpenQuickLook && (
+                <button
+                  type="button"
+                  className="wb-btn"
+                  data-active="true"
+                  data-testid="inspector-quick-look-btn"
+                  onClick={onOpenQuickLook}
+                  title="Quick Look (Space)"
+                  aria-label="Quick Look (Space)"
+                >
+                  <Maximize2 size={12} />
+                  <span className="wb-btn-label">Quick Look</span>
+                </button>
+              )}
+
+              {showEditBtn && onOpenEdit && (
+                <button
+                  type="button"
+                  className="wb-btn"
+                  data-testid="inspector-edit-btn"
+                  onClick={() => onOpenEdit(entry)}
+                  title="Edit file (E)"
+                  aria-label="Edit file (E)"
+                >
+                  <Edit3 size={12} />
+                  <span className="wb-btn-label">Edit</span>
+                </button>
+              )}
+
+              {showDownloadBtn && (
+                <a
+                  className="wb-btn"
+                  data-testid="inspector-download-btn"
+                  href={isDir ? `${entryUrl}?zip` : entryUrl}
+                  download={isDir ? undefined : entry.name}
+                  title={isDir ? "Download .zip" : `Download (${formatBytes(entry.size)})`}
+                  aria-label={isDir ? "Download .zip" : `Download (${formatBytes(entry.size)})`}
+                >
+                  <Download size={12} />
+                  <span className="wb-btn-label">
+                    {isDir ? "Download .zip" : `Download (${formatBytes(entry.size)})`}
+                  </span>
+                </a>
+              )}
+
+              {extraToolbarActions}
             </div>
           )}
-          {showFormattedToggle && (
-            <div className="wb-toolbar-group">
-              <button
-                type="button"
-                className="wb-btn"
-                style={{ height: 22, fontSize: 11 }}
-                data-testid="mode-formatted-btn"
-                data-active={formatted}
-                onClick={() => setFormatted(true)}
-              >
-                <Eye size={11} />
-                Formatted
-              </button>
-              <button
-                type="button"
-                className="wb-btn"
-                style={{ height: 22, fontSize: 11 }}
-                data-testid="mode-raw-btn"
-                data-active={!formatted}
-                onClick={() => setFormatted(false)}
-              >
-                Raw
-              </button>
+
+          {(canSliceHeadTail || showFormattedToggle) && (
+            <div className="wb-inspector-toolbar-modes">
+              {canSliceHeadTail && (
+                <div className="wb-toolbar-group">
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    style={{ height: 22, fontSize: 11 }}
+                    data-testid="slice-head-btn"
+                    data-active={sliceMode === "head"}
+                    title="Head 64 KB"
+                    onClick={() => {
+                      if (isLogFile) engine.stickyLogTail = false;
+                      setSliceMode("head");
+                    }}
+                  >
+                    Head<span className="wb-btn-label"> 64 KB</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    style={{ height: 22, fontSize: 11 }}
+                    data-testid="slice-tail-btn"
+                    data-active={sliceMode === "tail"}
+                    title="Tail 64 KB"
+                    onClick={() => {
+                      if (isLogFile) engine.stickyLogTail = true;
+                      setSliceMode("tail");
+                    }}
+                  >
+                    Tail<span className="wb-btn-label"> 64 KB</span>
+                  </button>
+                </div>
+              )}
+              {showFormattedToggle && (
+                <div className="wb-toolbar-group">
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    style={{ height: 22, fontSize: 11 }}
+                    data-testid="mode-formatted-btn"
+                    data-active={formatted}
+                    title="Formatted preview"
+                    onClick={() => setFormatted(true)}
+                  >
+                    <Eye size={11} />
+                    <span>
+                      Format<span className="wb-btn-label">ted</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    style={{ height: 22, fontSize: 11 }}
+                    data-testid="mode-raw-btn"
+                    data-active={!formatted}
+                    title="Raw text"
+                    onClick={() => setFormatted(false)}
+                  >
+                    Raw
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -425,118 +572,6 @@ export function InspectorBody({
         data-testid="preview-stage"
       >
         {renderPreviewStage()}
-      </div>
-
-      {/* Metadata Table */}
-      <div className="wb-meta-grid" data-testid="inspector-meta">
-        <div className="wb-meta-key">Kind</div>
-        <div className="wb-meta-val">{formatEntryKind(entry)}</div>
-
-        <div className="wb-meta-key">Size</div>
-        <div className="wb-meta-val mono tabular">{formatEntrySize(entry)}</div>
-
-        <div className="wb-meta-key">Modified</div>
-        <div className="wb-meta-val mono tabular">{formatTimestamp(entry.mtime)}</div>
-
-        <div className="wb-meta-key">Permissions</div>
-        <div className="wb-meta-val" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <span>{formatAccessLabel(entry)}</span>
-          {(entry.readonly_descendant || !entry.allow_upload || !entry.allow_delete) && (
-            <span className="wb-badge" style={{ color: "var(--accent-amber)", gap: 3 }}>
-              <ShieldAlert size={10} />
-              {entry.readonly_descendant ? "readonly_descendant" : "protected"}
-            </span>
-          )}
-        </div>
-
-        {isSymlinkEntry(entry) && (
-          <>
-            <div className="wb-meta-key">Link type</div>
-            <div className="wb-meta-val" style={{ color: "var(--accent-purple)" }}>
-              {entry.path_type}
-            </div>
-          </>
-        )}
-
-        {imageDimensions && (
-          <>
-            <div className="wb-meta-key">Dimensions</div>
-            <div className="wb-meta-val mono tabular">
-              {imageDimensions.w} × {imageDimensions.h} px
-            </div>
-          </>
-        )}
-
-        {!isDir && (
-          <>
-            <div className="wb-meta-key">SHA-256</div>
-            <div className="wb-meta-val">
-              {hashDigest ? (
-                <code className="mono" data-testid="hash-digest" style={{ fontSize: 11, wordBreak: "break-all" }}>
-                  {hashDigest}
-                </code>
-              ) : hashError ? (
-                <span style={{ color: "var(--ink-secondary)" }} data-testid="hash-error">
-                  {hashError}
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="wb-btn"
-                  style={{ height: 22, fontSize: 11 }}
-                  data-testid="compute-hash-btn"
-                  disabled={hashLoading}
-                  onClick={() => void handleComputeHash()}
-                >
-                  <Hash size={11} />
-                  {hashLoading ? "Computing…" : "Compute SHA-256"}
-                </button>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Bottom Action Bar */}
-      <div className="wb-inspector-actions">
-        {!inQuickLook && onOpenQuickLook && (
-          <button
-            type="button"
-            className="wb-btn"
-            data-active="true"
-            data-testid="inspector-quick-look-btn"
-            onClick={onOpenQuickLook}
-            title="Quick Look (Space)"
-          >
-            <Maximize2 size={12} />
-            <span>Quick Look (Space)</span>
-          </button>
-        )}
-
-        {onOpenEdit && canEdit && (
-          <button
-            type="button"
-            className="wb-btn"
-            data-testid="inspector-edit-btn"
-            onClick={() => onOpenEdit(entry)}
-            title="Edit file (E)"
-          >
-            <Edit3 size={12} />
-            <span>Edit (E)</span>
-          </button>
-        )}
-
-        {(!isDir || state.directory.allow_archive) && (
-          <a
-            className="wb-btn"
-            data-testid="inspector-download-btn"
-            href={isDir ? `${entryUrl}?zip` : entryUrl}
-            download={isDir ? undefined : entry.name}
-          >
-            <Download size={12} />
-            <span>{isDir ? "Download .zip" : `Download (${formatBytes(entry.size)})`}</span>
-          </a>
-        )}
       </div>
     </div>
   );
