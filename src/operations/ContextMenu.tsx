@@ -41,6 +41,64 @@ export interface BuildContextMenuOptions {
   pinnedDirs: readonly string[];
 }
 
+export interface BuildDirectoryContextMenuOptions {
+  dirPath: string;
+  directory: Pick<DirectoryData, "allow_archive" | "auth" | "user">;
+  pinnedDirs: readonly string[];
+}
+
+export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOptions): ContextMenuItem[] {
+  const { dirPath, directory, pinnedDirs } = opts;
+  const isRoot = dirPath === "/";
+  const isPinned = pinnedDirs.includes(dirPath);
+
+  const items: ContextMenuItem[] = [
+    {
+      id: "open",
+      label: "Open Folder",
+      disabled: false,
+    },
+    {
+      id: "download",
+      label: "Download .zip",
+      disabled: !directory.allow_archive,
+      reason: directory.allow_archive ? undefined : "Archive (.zip) downloads are disabled",
+      dividerBefore: true,
+    },
+    {
+      id: "copy-url",
+      label: "Copy URL",
+      disabled: false,
+    },
+  ];
+
+  if (directory.auth && directory.user) {
+    items.push({
+      id: "copy-signed-link",
+      label: "Copy Signed Link",
+      disabled: !directory.allow_archive,
+      reason: directory.allow_archive ? undefined : "Archive (.zip) downloads are disabled",
+    });
+  }
+
+  items.push(
+    {
+      id: "pin",
+      label: isPinned ? "Unpin from Sidebar" : "Pin to Sidebar",
+      disabled: isRoot,
+      reason: isRoot ? "Root directory stays pinned" : undefined,
+      dividerBefore: true,
+    },
+    {
+      id: "refresh",
+      label: "Refresh",
+      disabled: false,
+    },
+  );
+
+  return items;
+}
+
 export function buildContextMenuItems(opts: BuildContextMenuOptions): ContextMenuItem[] {
   const { directory, selectedEntries, hasClipboard, isSearchMode, pinnedDirs } = opts;
   const pasteDisabled = !directory.allow_upload || !hasClipboard;
@@ -316,6 +374,7 @@ export function ContextMenu({ x, y, items, onAction, onClose }: ContextMenuProps
       data-testid="context-menu"
       role="menu"
       style={{ left, top }}
+      onContextMenu={(e) => e.preventDefault()}
     >
       {items.map((item) => (
         <div key={item.id}>

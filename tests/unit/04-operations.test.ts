@@ -8,10 +8,10 @@ import {
   isSelfOrDescendantTarget,
   resolveKeepBothName,
 } from "../../src/operations/fileOps";
-import { buildContextMenuItems } from "../../src/operations/ContextMenu";
+import { buildContextMenuItems, buildDirectoryContextMenuItems } from "../../src/operations/ContextMenu";
 import { buildDownloadTargets } from "../../src/operations/download";
 import { resolveSearchHitReveal } from "../../src/search/searchUtils";
-import { buildSignedEntryUrl, mintSignedEntryLink } from "../../src/auth/tokenLinks";
+import { buildSignedEntryUrl, mintSignedDirLink, mintSignedEntryLink } from "../../src/auth/tokenLinks";
 import { WorkbenchStore } from "../../src/state/workbenchStore";
 
 function makeEntry(overrides: Partial<Entry>): Entry {
@@ -528,5 +528,57 @@ describe("Slice 3: Recursive Search reveal and Auth signed links", () => {
     const signedDir = noArchiveItems.find((i) => i.id === "copy-signed-link");
     expect(signedDir?.disabled).toBe(true);
     expect(signedDir?.reason).toContain("Archive (.zip) downloads are disabled");
+  });
+
+  test("buildDirectoryContextMenuItems builds sidebar/breadcrumb directory actions and mintSignedDirLink mints dir tokens", async () => {
+    const authDir = {
+      href: "/runs",
+      kind: "Index" as const,
+      uri_prefix: "/sub/",
+      allow_upload: true,
+      allow_delete: true,
+      allow_search: true,
+      allow_archive: true,
+      dir_exists: true,
+      auth: true,
+      user: "admin",
+      paths: [],
+    };
+
+    const rootItems = buildDirectoryContextMenuItems({
+      dirPath: "/",
+      directory: authDir,
+      pinnedDirs: ["/"],
+    });
+    expect(rootItems.map((i) => i.id)).toEqual(["open", "download", "copy-url", "copy-signed-link", "pin", "refresh"]);
+    const rootPin = rootItems.find((i) => i.id === "pin");
+    expect(rootPin?.label).toBe("Unpin from Sidebar");
+    expect(rootPin?.disabled).toBe(true);
+    expect(rootPin?.reason).toContain("Root");
+
+    const subItems = buildDirectoryContextMenuItems({
+      dirPath: "/runs/eval",
+      directory: { ...authDir, allow_archive: false, auth: false, user: null },
+      pinnedDirs: ["/"],
+    });
+    expect(subItems.find((i) => i.id === "download")?.disabled).toBe(true);
+    expect(subItems.find((i) => i.id === "copy-signed-link")).toBeUndefined();
+    const subPin = subItems.find((i) => i.id === "pin");
+    expect(subPin?.label).toBe("Pin to Sidebar");
+    expect(subPin?.disabled).toBe(false);
+
+    const requested: string[] = [];
+    const client = new DufsClient({
+      uriPrefix: "/sub/",
+      transport: {
+        async request(url) {
+          requested.push(url);
+          return new Response("tok_dir99\n", { status: 200 });
+        },
+      },
+    });
+    const signed = await mintSignedDirLink(client, "/runs/eval", "http://127.0.0.1:5000");
+    expect(signed).toBe("http://127.0.0.1:5000/sub/runs/eval/?zip&token=tok_dir99");
+    expect(requested).toEqual(["/sub/runs/eval/?tokengen"]);
   });
 });

@@ -683,6 +683,10 @@
   min-height: 0;
 }
 
+.wb-inspector .wb-media-stage {
+  align-items: flex-start;
+}
+
 .wb-media-stage img,
 .wb-media-stage video {
   max-width: 100%;

@@ -29,7 +29,7 @@ import {
   type Entry,
 } from "./api/dufsClient";
 import { AuthControls } from "./auth/AuthControls";
-import { copyTextToClipboard, mintSignedEntryLink } from "./auth/tokenLinks";
+import { copyTextToClipboard, mintSignedDirLink, mintSignedEntryLink } from "./auth/tokenLinks";
 import { DirectoryPane } from "./components/DirectoryPane";
 import { InspectorSlot } from "./components/InspectorSlot";
 import { LocationBar } from "./components/LocationBar";
@@ -49,6 +49,7 @@ import {
 } from "./operations/ConflictResolver";
 import {
   buildContextMenuItems,
+  buildDirectoryContextMenuItems,
   ContextMenu,
   type ContextMenuActionId,
 } from "./operations/ContextMenu";
@@ -117,11 +118,11 @@ export function App({ store }: { store: WorkbenchStore }) {
     resolve: (decision: ConflictDecision) => void;
     reject: (err: Error) => void;
   } | null>(null);
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    entries: Entry[];
-  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<
+    | { kind: "entries"; x: number; y: number; entries: Entry[] }
+    | { kind: "dir"; x: number; y: number; dirPath: string }
+    | null
+  >(null);
   const [statusNotice, setStatusNotice] = useState<{ text: string; detail?: string } | null>(null);
   const [pasteBusy, setPasteBusy] = useState(false);
   const [transferDrawerCollapsed, setTransferDrawerCollapsed] = useState(false);
@@ -614,10 +615,55 @@ export function App({ store }: { store: WorkbenchStore }) {
     [showNotice, store],
   );
 
+  const openDirContextMenu = useCallback((e: React.MouseEvent, dirPath: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({ kind: "dir", x: e.clientX, y: e.clientY, dirPath });
+  }, []);
+
   const handleContextMenuAction = useCallback(
     async (action: ContextMenuActionId) => {
-      const entries = contextMenu?.entries ?? [];
+      if (!contextMenu) return;
       const cur = store.getState();
+
+      if (contextMenu.kind === "dir") {
+        const { dirPath } = contextMenu;
+        switch (action) {
+          case "open":
+            void store.navigateTo(dirPath);
+            break;
+          case "download": {
+            const name = dirPath === "/" ? "archive" : dirPath.split("/").pop() || "archive";
+            const zipUrl = `${store.client.dirUrl(dirPath)}?zip`;
+            triggerNativeDownloads([{ url: zipUrl, filename: `${name}.zip`, isDir: true }]);
+            break;
+          }
+          case "copy-url": {
+            const url = new URL(store.client.dirUrl(dirPath), window.location.origin).href;
+            await copyTextToClipboard(url);
+            showNotice("Copied URL", url);
+            break;
+          }
+          case "copy-signed-link":
+            try {
+              const signed = await mintSignedDirLink(store.client, dirPath);
+              await copyTextToClipboard(signed);
+              showNotice("Copied signed link", signed);
+            } catch (err) {
+              store.setErrorBanner(formatDufsErrorMessage(err));
+            }
+            break;
+          case "pin":
+            if (dirPath !== "/") store.togglePin(dirPath);
+            break;
+          case "refresh":
+            await store.refresh({ refreshTree: true });
+            break;
+        }
+        return;
+      }
+
+      const entries = contextMenu.entries;
       const single = entries.length === 1 ? entries[0] : null;
 
       switch (action) {
@@ -951,6 +997,13 @@ export function App({ store }: { store: WorkbenchStore }) {
 
   const contextMenuItems = useMemo(() => {
     if (!contextMenu) return [];
+    if (contextMenu.kind === "dir") {
+      return buildDirectoryContextMenuItems({
+        dirPath: contextMenu.dirPath,
+        directory: state.directory,
+        pinnedDirs: state.pinnedDirs,
+      });
+    }
     return buildContextMenuItems({
       directory: state.directory,
       selectedEntries: contextMenu.entries,
@@ -992,6 +1045,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           setEditing={setLocationEditing}
           onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)}
           onDropIntentChange={setDropIntent}
+          onContextMenuDir={openDirContextMenu}
         />
 
         <div className="wb-filter-pill">
@@ -1229,6 +1283,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           store={store}
           onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)}
           onDropIntentChange={setDropIntent}
+          onContextMenuDir={openDirContextMenu}
         />
         <DirectoryPane
           store={store}
@@ -1253,12 +1308,12 @@ export function App({ store }: { store: WorkbenchStore }) {
               store.selectSingle(entry.name);
               entriesForMenu = [entry];
             }
-            setContextMenu({ x: e.clientX, y: e.clientY, entries: entriesForMenu });
+            setContextMenu({ kind: "entries", x: e.clientX, y: e.clientY, entries: entriesForMenu });
           }}
           onContextMenuEmpty={(e) => {
             e.preventDefault();
             store.clearSelection();
-            setContextMenu({ x: e.clientX, y: e.clientY, entries: [] });
+            setContextMenu({ kind: "entries", x: e.clientX, y: e.clientY, entries: [] });
           }}
         />
         <InspectorSlot

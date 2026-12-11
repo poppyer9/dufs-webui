@@ -148,7 +148,7 @@ All three **Inspector** states share one consistent vertical order (`Header` →
   - Header (`--bg-elevated`): **Entry** icon and bold filename.
   - **Metadata Table**: 2-column key-value grid (`Kind`, `Size`, `Modified`, `Permissions`, plus `Dimensions` or `Link type` for symlinks, and on-demand `Compute SHA-256` `?hash` button + monospace digest box).
   - **Mini-Toolbar** (`--bg-elevated`): action buttons (`Quick Look`, `Edit`, `Download`, plus `Reveal in Directory` / `Copy Signed Link` when applicable) and conditional mode toggles (`Head` / `Tail` for sliceable text `> 64 KB`; `Format` / `Raw` for Markdown/JSON/JSONL/CSV/TSV). Uses CSS `@container inspector (max-width: 378px)` (accounting for the `1px` left border under `border-box`) so action buttons collapse to icon-only with tooltips at narrow widths (`280px–379px`) and reveal full text labels when dragged wider (`>= 380px`).
-  - **Visual Preview Stage** (`flex: 1`, `--bg-surface`, scrollable): renders live preview (syntax-highlighted **Preview Slice**, Markdown, JSONL/CSV table, image `<= 10 MB`, `<video>`/`<audio>`, `<iframe>` PDF, or binary/dir hint).
+  - **Visual Preview Stage** (`flex: 1`, `--bg-surface`, scrollable): renders live preview (syntax-highlighted **Preview Slice**, Markdown, JSONL/CSV table, top-center aligned image `<= 10 MB` and `<video>`/`<audio>`, `<iframe>` PDF, or binary/dir hint).
 - **State 2 — Multi-Selection (`> 1` selected):**
   - Header (`N selected`), `Total size` row, responsive **Mini-Toolbar** (`Quick Look (N)`, `Download (N)`), and scrollable list of selected **Entries**.
 

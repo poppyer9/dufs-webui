@@ -16,6 +16,7 @@ interface TreeBranchProps {
   setDragTarget: (target: SidebarDropTarget) => void;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
   onDropIntentChange?: (intent: DropIntentPreview | null) => void;
+  onContextMenuDir?: (e: React.MouseEvent, dirPath: string) => void;
 }
 
 function TreeBranch({
@@ -27,6 +28,7 @@ function TreeBranch({
   setDragTarget,
   onDropOnDir,
   onDropIntentChange,
+  onContextMenuDir,
 }: TreeBranchProps) {
   const state = useWorkbenchState(store);
   const expanded = state.expandedTreePaths.has(dirPath);
@@ -55,6 +57,7 @@ function TreeBranch({
         data-drop-target={isDropActive ? "true" : undefined}
         style={{ paddingLeft: 6 + depth * 12 }}
         onClick={() => void store.navigateTo(dirPath)}
+        onContextMenu={(e) => onContextMenuDir?.(e, dirPath)}
         {...dropHandlers}
       >
         <button
@@ -103,6 +106,7 @@ function TreeBranch({
               setDragTarget={setDragTarget}
               onDropOnDir={onDropOnDir}
               onDropIntentChange={onDropIntentChange}
+              onContextMenuDir={onContextMenuDir}
             />
           );
         })}
@@ -114,10 +118,12 @@ export function Sidebar({
   store,
   onDropOnDir,
   onDropIntentChange,
+  onContextMenuDir,
 }: {
   store: WorkbenchStore;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
   onDropIntentChange?: (intent: DropIntentPreview | null) => void;
+  onContextMenuDir?: (e: React.MouseEvent, dirPath: string) => void;
 }) {
   const state = useWorkbenchState(store);
   const [dragTarget, setDragTarget] = useState<SidebarDropTarget>(null);
@@ -151,6 +157,7 @@ export function Sidebar({
                   data-drop-target={isDropActive ? "true" : undefined}
                   title={pinPath}
                   onClick={() => void store.navigateTo(pinPath)}
+                  onContextMenu={(e) => onContextMenuDir?.(e, pinPath)}
                   {...pinDropHandlers}
                 >
                   <Pin size={12} style={{ flexShrink: 0 }} />
@@ -195,6 +202,7 @@ export function Sidebar({
             setDragTarget={setDragTarget}
             onDropOnDir={onDropOnDir}
             onDropIntentChange={onDropIntentChange}
+            onContextMenuDir={onContextMenuDir}
           />
         </div>
       </aside>

@@ -10,6 +10,7 @@ interface LocationBarProps {
   setEditing: (editing: boolean) => void;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
   onDropIntentChange?: (intent: DropIntentPreview | null) => void;
+  onContextMenuDir?: (e: React.MouseEvent, dirPath: string) => void;
 }
 
 export function resolveEnteredPath(currentDir: string, rawInput: string): string {
@@ -20,7 +21,7 @@ export function resolveEnteredPath(currentDir: string, rawInput: string): string
   return normalizeDirPath(`${base}/${trimmed}`);
 }
 
-export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropIntentChange }: LocationBarProps) {
+export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropIntentChange, onContextMenuDir }: LocationBarProps) {
   const state = useWorkbenchState(store);
   const [draft, setDraft] = useState(state.directory.href);
   const [dragOverDir, setDragOverDir] = useState<string | null>(null);
@@ -102,6 +103,7 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropInt
               data-breadcrumb-dir={target}
               data-drop-target={dragOverDir === target ? "true" : undefined}
               onClick={() => void store.navigateTo(target)}
+              onContextMenu={(e) => onContextMenuDir?.(e, target)}
               {...dropHandlers}
             >
               {label}

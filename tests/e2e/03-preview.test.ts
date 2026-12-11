@@ -253,6 +253,33 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
       await chrome.waitFor(() =>
         chrome.evalJs<boolean>(`document.querySelector('[data-testid="inspector-meta"]')?.innerText.includes("1 × 1 px")`),
       );
+      const inspectorImgAlign = await chrome.evalJs<{ topOffset: number; centeredHoriz: boolean }>(`(() => {
+        const stage = document.querySelector('[data-testid="image-preview"]');
+        const img = stage?.querySelector('img');
+        if (!stage || !img) return { topOffset: 999, centeredHoriz: false };
+        const sr = stage.getBoundingClientRect();
+        const ir = img.getBoundingClientRect();
+        const stageMid = sr.left + sr.width / 2;
+        const imgMid = ir.left + ir.width / 2;
+        return { topOffset: ir.top - sr.top, centeredHoriz: Math.abs(stageMid - imgMid) <= 2 };
+      })()`);
+      expect(inspectorImgAlign.topOffset).toBeLessThanOrEqual(20);
+      expect(inspectorImgAlign.centeredHoriz).toBe(true);
+
+      // Quick Look keeps media vertically centered
+      await chrome.pressKey(" ");
+      await chrome.waitForSelector('[data-testid="quick-look-modal"]');
+      const qlImgCentered = await chrome.evalJs<boolean>(`(() => {
+        const stage = document.querySelector('[data-testid="quick-look-modal"] [data-testid="image-preview"]');
+        const img = stage?.querySelector('img');
+        if (!stage || !img) return false;
+        const sr = stage.getBoundingClientRect();
+        const ir = img.getBoundingClientRect();
+        return Math.abs((sr.top + sr.height / 2) - (ir.top + ir.height / 2)) <= 2;
+      })()`);
+      expect(qlImgCentered).toBe(true);
+      await chrome.pressKey("Escape");
+      await chrome.waitFor(() => chrome.evalJs<boolean>(`!document.querySelector('[data-testid="quick-look-modal"]')`));
 
       await chrome.clickSelector('[data-entry-name="huge-image.png"]');
       await chrome.waitForSelector('[data-testid="load-large-image-btn"]');

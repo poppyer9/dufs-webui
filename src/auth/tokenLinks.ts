@@ -13,6 +13,15 @@ export function buildSignedEntryUrl(
   return `${origin}${relUrl}${query}`;
 }
 
+export async function mintSignedDirLink(
+  client: DufsClient,
+  dirPath: string,
+  origin: string = typeof window !== "undefined" ? window.location.origin : "",
+): Promise<string> {
+  const token = await client.mintShareToken(dirPath, true);
+  return `${origin}${client.dirUrl(dirPath)}?zip&token=${encodeURIComponent(token)}`;
+}
+
 export async function mintSignedEntryLink(
   client: DufsClient,
   dirHref: string,

@@ -202,10 +202,23 @@ describe("Ticket 04 E2E: File operations, Clipboard recursive copy, ConflictReso
     );
     expect(fs.existsSync(path.join(rwDir, "alpha", "dup-a (1).txt"))).toBe(false);
 
-    // 7. Right-click Context Menu & >10 batch download confirmation
+    // 7. Right-click Context Menu (DirectoryPane, Sidebar tree/pinned, LocationBar breadcrumb) & >10 batch download confirmation
     await chrome.clickSelector('[data-breadcrumb-dir="/"]');
     await chrome.waitForSelector('[data-entry-name="batch-dl"]');
-    await chrome.dblClickSelector('[data-entry-name="batch-dl"]');
+    await chrome.waitForSelector('[data-tree-dir="/batch-dl"]');
+    await chrome.clickSelector('[data-tree-dir="/batch-dl"]', { button: "right" });
+    await chrome.waitForSelector('[data-testid="context-menu"]');
+    await chrome.clickSelector('[data-ctx-action="pin"]');
+    await chrome.waitForSelector('[data-pin-dir="/batch-dl"]');
+    await chrome.clickSelector('[data-pin-dir="/batch-dl"]', { button: "right" });
+    await chrome.waitForSelector('[data-testid="context-menu"]');
+    await chrome.clickSelector('[data-ctx-action="open"]');
+    await chrome.waitFor(() => chrome.evalJs<boolean>(`location.pathname.endsWith("/batch-dl/")`));
+    await chrome.clickSelector('[data-breadcrumb-dir="/batch-dl"]', { button: "right" });
+    await chrome.waitForSelector('[data-testid="context-menu"]');
+    await chrome.clickSelector('[data-ctx-action="pin"]');
+    await chrome.waitFor(() => chrome.evalJs<boolean>(`!document.querySelector('[data-pin-dir="/batch-dl"]')`));
+
     await chrome.waitForSelector('[data-entry-name="f01.txt"]');
     await chrome.pressKey("a", { modifiers: 2 });
     await chrome.clickSelector('[data-entry-name="f01.txt"]', { button: "right" });
