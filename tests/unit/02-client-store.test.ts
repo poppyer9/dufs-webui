@@ -314,6 +314,110 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
     expect(store.getState().directory.href).toBe("/runs");
     expect(pushedUrls).toEqual(["/sub/runs/"]);
   });
+
+  test("clearTreeCache + refresh preserves and refreshes expanded Sidebar tree branches without collapsing", async () => {
+    let runVersion = 1;
+    let datasetsChildren = [{ path_type: "Dir" as const, name: "shards", mtime: 1000, size: 10 }];
+    let rootChildren = [
+      { path_type: "Dir" as const, name: "runs", mtime: 1000, size: 2 },
+      { path_type: "Dir" as const, name: "datasets", mtime: 1000, size: 2 },
+    ];
+    const requests: string[] = [];
+    const transport: DufsTransport = {
+      async request(url) {
+        requests.push(url);
+        if (url === "/?json") {
+          return new Response(
+            JSON.stringify({
+              href: "/",
+              kind: "Index",
+              uri_prefix: "/",
+              allow_upload: true,
+              allow_delete: true,
+              dir_exists: true,
+              auth: false,
+              user: null,
+              paths: rootChildren,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "/datasets/?json") {
+          return new Response(
+            JSON.stringify({
+              href: "/datasets",
+              kind: "Index",
+              uri_prefix: "/",
+              allow_upload: true,
+              allow_delete: true,
+              dir_exists: true,
+              auth: false,
+              user: null,
+              paths: datasetsChildren,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "/runs/?json") {
+          return new Response(
+            JSON.stringify({
+              href: "/runs",
+              kind: "Index",
+              uri_prefix: "/",
+              allow_upload: true,
+              allow_delete: true,
+              dir_exists: true,
+              auth: false,
+              user: null,
+              paths: [{ path_type: "Dir", name: `v${runVersion}`, mtime: 1000, size: 1 }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    };
+
+    const initialB64 = encodeBase64Utf8(
+      JSON.stringify({
+        href: "/",
+        kind: "Index",
+        uri_prefix: "/",
+        allow_upload: true,
+        allow_delete: true,
+        dir_exists: true,
+        auth: false,
+        user: null,
+        paths: rootChildren,
+      }),
+    );
+
+    const store = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/", transport }),
+      pushHistory: () => {},
+    });
+    await store.hydrateFromBase64(initialB64);
+    await store.toggleTreeExpand("/datasets");
+    await store.navigateTo("/runs");
+
+    // Mutate remote state before Refresh
+    rootChildren = [...rootChildren, { path_type: "Dir", name: "models", mtime: 1000, size: 1 }];
+    datasetsChildren = [{ path_type: "Dir", name: "shards-v2", mtime: 1000, size: 10 }];
+    runVersion = 2;
+    requests.length = 0;
+
+    store.clearTreeCache({ skipDir: "/runs" });
+    await store.refresh();
+    // Wait for background expanded-branch re-fetches to settle
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(store.getState().expandedTreePaths.has("/")).toBe(true);
+    expect(store.getState().expandedTreePaths.has("/datasets")).toBe(true);
+    expect(store.getState().treeChildren["/"]?.map((e) => e.name)).toEqual(["runs", "datasets", "models"]);
+    expect(store.getState().treeChildren["/datasets"]?.map((e) => e.name)).toEqual(["shards-v2"]);
+    expect(store.getState().treeChildren["/runs"]?.map((e) => e.name)).toEqual(["v2"]);
+    expect(requests.filter((r) => r === "/runs/?json").length).toBe(1);
+  });
 });
 
 import { computeVirtualGridRange, computeVirtualRowRange } from "../../src/lib/useVirtualRows";
@@ -372,5 +476,52 @@ describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", (
 
     store.setInspectorWidth(800);
     expect(store.getState().inspectorWidth).toBe(640);
+  });
+
+  test("clamps, persists, and resets detailsColWidths", () => {
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+    const store = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/" }),
+      storage,
+    });
+    expect(store.getState().detailsColWidths).toEqual({
+      nameMin: 220,
+      kind: 96,
+      size: 108,
+      mtime: 146,
+    });
+
+    store.setDetailsColWidths({ nameMin: 40, kind: 400, size: 120.6, mtime: 20 });
+    expect(store.getState().detailsColWidths).toEqual({
+      nameMin: 120,
+      kind: 320,
+      size: 121,
+      mtime: 88,
+    });
+
+    const restored = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/" }),
+      storage,
+    });
+    expect(restored.getState().detailsColWidths).toEqual({
+      nameMin: 120,
+      kind: 320,
+      size: 121,
+      mtime: 88,
+    });
+
+    restored.resetDetailsColWidths();
+    expect(restored.getState().detailsColWidths).toEqual({
+      nameMin: 220,
+      kind: 96,
+      size: 108,
+      mtime: 146,
+    });
   });
 });

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import {
+  DufsApiError,
   DufsClient,
   browserPathToDirHref,
   formatDufsErrorMessage,
@@ -13,6 +14,41 @@ import {
 
 export const INSPECTOR_MIN_WIDTH = 280;
 export const INSPECTOR_MAX_WIDTH = 640;
+
+export interface DetailsColWidths {
+  nameMin: number;
+  kind: number;
+  size: number;
+  mtime: number;
+}
+
+export const DEFAULT_DETAILS_COL_WIDTHS: DetailsColWidths = {
+  nameMin: 220,
+  kind: 96,
+  size: 108,
+  mtime: 146,
+};
+
+export const DETAILS_COL_BOUNDS = {
+  nameMin: [120, 1200],
+  kind: [56, 320],
+  size: [64, 260],
+  mtime: [88, 320],
+} as const;
+
+function clampCol(value: unknown, fallback: number, bounds: readonly [number, number]): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(bounds[0], Math.min(bounds[1], Math.round(value)));
+}
+
+export function clampDetailsColWidths(raw: Partial<DetailsColWidths> | null | undefined): DetailsColWidths {
+  return {
+    nameMin: clampCol(raw?.nameMin, DEFAULT_DETAILS_COL_WIDTHS.nameMin, DETAILS_COL_BOUNDS.nameMin),
+    kind: clampCol(raw?.kind, DEFAULT_DETAILS_COL_WIDTHS.kind, DETAILS_COL_BOUNDS.kind),
+    size: clampCol(raw?.size, DEFAULT_DETAILS_COL_WIDTHS.size, DETAILS_COL_BOUNDS.size),
+    mtime: clampCol(raw?.mtime, DEFAULT_DETAILS_COL_WIDTHS.mtime, DETAILS_COL_BOUNDS.mtime),
+  };
+}
 
 export type ViewMode = "details" | "icons";
 export type SortKey = "name" | "size" | "mtime";
@@ -50,6 +86,7 @@ export interface WorkbenchState {
   sidebarWidth: number;
   inspectorOpen: boolean;
   inspectorWidth: number;
+  detailsColWidths: DetailsColWidths;
   pinnedDirs: string[];
   expandedTreePaths: Set<string>;
   treeChildren: Record<string, Entry[]>;
@@ -259,6 +296,7 @@ export class WorkbenchStore {
   private readonly setTitleFn: (title: string) => void;
   private listeners = new Set<() => void>();
   private navAbort: AbortController | null = null;
+  private treeRefreshSeq = 0;
   private state: WorkbenchState;
 
   constructor(options?: WorkbenchStoreOptions) {
@@ -281,6 +319,7 @@ export class WorkbenchStore {
     const savedSort = readJsonPref<{ key?: SortKey; asc?: boolean }>(this.storage, "dufs_sort", {});
     const savedView = this.storage?.getItem("dufs_view_mode");
     const savedPins = readJsonPref<string[]>(this.storage, "dufs_pinned_dirs", ["/"]);
+    const savedCols = readJsonPref<Partial<DetailsColWidths>>(this.storage, "dufs_details_cols", {});
     const theme = defaultTheme(this.storage);
 
     this.state = {
@@ -296,6 +335,7 @@ export class WorkbenchStore {
       sidebarWidth: readNumberPref(this.storage, "dufs_sidebar_width", 204, 160, 340),
       inspectorOpen: narrow ? false : readBoolPref(this.storage, "dufs_inspector_open", true),
       inspectorWidth: readNumberPref(this.storage, "dufs_inspector_width", 320, INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH),
+      detailsColWidths: clampDetailsColWidths(savedCols),
       pinnedDirs: savedPins.length > 0 ? savedPins.map(normalizeDirPath) : ["/"],
       expandedTreePaths: new Set<string>(),
       treeChildren: {},
@@ -562,6 +602,16 @@ export class WorkbenchStore {
     this.emit({ inspectorWidth: clamped });
   }
 
+  setDetailsColWidths(widths: DetailsColWidths): void {
+    const clamped = clampDetailsColWidths(widths);
+    this.persist("dufs_details_cols", JSON.stringify(clamped));
+    this.emit({ detailsColWidths: clamped });
+  }
+
+  resetDetailsColWidths(): void {
+    this.setDetailsColWidths(DEFAULT_DETAILS_COL_WIDTHS);
+  }
+
   // Selection actions
   selectSingle(name: string): void {
     this.emit({
@@ -664,8 +714,44 @@ export class WorkbenchStore {
     this.emit({ transferSummary });
   }
 
-  clearTreeCache(): void {
-    this.emit({ treeChildren: {} });
+  clearTreeCache(options?: { skipDir?: string }): void {
+    const skipDir = options?.skipDir ? normalizeDirPath(options.skipDir) : null;
+    const expanded = [...this.state.expandedTreePaths];
+    const nextTreeChildren: Record<string, Entry[]> = {};
+    for (const dirHref of expanded) {
+      if (this.state.treeChildren[dirHref]) {
+        nextTreeChildren[dirHref] = this.state.treeChildren[dirHref];
+      }
+    }
+    this.emit({ treeChildren: nextTreeChildren });
+
+    const targets = expanded.filter((dirHref) => dirHref !== skipDir);
+    if (targets.length === 0) return;
+
+    const seq = ++this.treeRefreshSeq;
+    for (const dirHref of targets) {
+      void this.client
+        .listDirectory(dirHref)
+        .then((dir) => {
+          if (seq !== this.treeRefreshSeq || !this.state.expandedTreePaths.has(dirHref)) return;
+          this.emit({
+            treeChildren: {
+              ...this.state.treeChildren,
+              [dirHref]: dir.paths.filter(isDirEntry),
+            },
+          });
+        })
+        .catch((err) => {
+          if (seq !== this.treeRefreshSeq) return;
+          if (err instanceof DufsApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+            const nextExpanded = new Set(this.state.expandedTreePaths);
+            nextExpanded.delete(dirHref);
+            const updatedChildren = { ...this.state.treeChildren };
+            delete updatedChildren[dirHref];
+            this.emit({ expandedTreePaths: nextExpanded, treeChildren: updatedChildren });
+          }
+        });
+    }
   }
 
   updateEntryMetadata(updated: Entry): void {

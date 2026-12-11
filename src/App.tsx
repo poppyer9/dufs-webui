@@ -142,8 +142,8 @@ export function App({ store }: { store: WorkbenchStore }) {
     () =>
       new TransferQueue(store.client, {
         onDirectorySettled: (settledDir) => {
-          store.clearTreeCache();
           const curDir = store.getState().directory.href;
+          store.clearTreeCache({ skipDir: curDir === settledDir ? curDir : undefined });
           if (curDir !== settledDir) return;
           const prevTimer = settledTimersRef.current.get(settledDir);
           if (prevTimer) clearTimeout(prevTimer);
@@ -398,7 +398,7 @@ export function App({ store }: { store: WorkbenchStore }) {
       if (clip.mode === "cut") {
         store.setClipboard(null);
       }
-      store.clearTreeCache();
+      store.clearTreeCache({ skipDir: cur.directory.href });
       await store.refresh();
       showNotice(
         `${clip.mode === "cut" ? "Moved" : "Pasted"} ${summary.completed} ${summary.completed === 1 ? "item" : "items"}` +
@@ -406,7 +406,7 @@ export function App({ store }: { store: WorkbenchStore }) {
       );
     } catch (err) {
       if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
-        store.clearTreeCache();
+        store.clearTreeCache({ skipDir: cur.directory.href });
         await store.refresh();
       }
       if (!(err instanceof ConflictCancelledError)) {
@@ -435,8 +435,9 @@ export function App({ store }: { store: WorkbenchStore }) {
           await store.client.createDirectory(joinDirAndName(destDir, relDir));
         }
         if (plan.emptyDirs.length > 0 && plan.files.length === 0) {
-          store.clearTreeCache();
-          if (store.getState().directory.href === normalizeDirPath(destDir)) {
+          const isCurrent = store.getState().directory.href === normalizeDirPath(destDir);
+          store.clearTreeCache({ skipDir: isCurrent ? destDir : undefined });
+          if (isCurrent) {
             await store.refresh();
           }
         }
@@ -483,7 +484,7 @@ export function App({ store }: { store: WorkbenchStore }) {
             resolveConflict: askConflictDecision,
           });
           if (!result.handled || result.noOp) return;
-          store.clearTreeCache();
+          store.clearTreeCache({ skipDir: curDir.href });
           await store.refresh();
           showNotice(
             `${result.mode === "cut" ? "Moved" : "Copied"} ${result.completed} ${result.completed === 1 ? "item" : "items"}` +
@@ -491,7 +492,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           );
         } catch (err) {
           if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
-            store.clearTreeCache();
+            store.clearTreeCache({ skipDir: store.getState().directory.href });
             await store.refresh();
           }
           if (!(err instanceof ConflictCancelledError)) {
@@ -579,7 +580,7 @@ export function App({ store }: { store: WorkbenchStore }) {
     } catch (err) {
       setDeleteDialogEntries(null);
       store.setErrorBanner(formatDufsErrorMessage(err));
-      store.clearTreeCache();
+      store.clearTreeCache({ skipDir: store.getState().directory.href });
       await store.refresh();
     }
   }, [deleteDialogEntries, showNotice, store]);
@@ -601,7 +602,7 @@ export function App({ store }: { store: WorkbenchStore }) {
         await store.client.saveText(targetPath, "");
       }
       setNameDialog(null);
-      store.clearTreeCache();
+      store.clearTreeCache({ skipDir: cur.directory.href });
       await store.navigateTo(cur.directory.href, { pushHistory: false, focusName: name });
     },
     [store],
@@ -701,7 +702,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           setNameDialog("file");
           break;
         case "refresh":
-          store.clearTreeCache();
+          store.clearTreeCache({ skipDir: cur.directory.href });
           await store.refresh();
           break;
       }

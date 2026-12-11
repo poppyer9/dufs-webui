@@ -56,6 +56,22 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
     fs.writeFileSync(path.join(fixtureDir, "config.json"), '{"lr":0.001,"layers":[4,8]}');
     fs.writeFileSync(path.join(fixtureDir, "events.jsonl"), '{"step":1,"acc":0.8}\n{"step":2,"acc":0.9}\n');
     fs.writeFileSync(path.join(fixtureDir, "table.csv"), "model,score\nbasalt,99.1\ngranite,95.4\n");
+    fs.writeFileSync(
+      path.join(fixtureDir, "wide.log"),
+      Array.from(
+        { length: 120 },
+        (_, i) => `line=${String(i + 1).padStart(3, "0")} ${"WIDE_COLUMN_PAYLOAD_".repeat(12)}`,
+      ).join("\n") + "\n",
+    );
+    fs.writeFileSync(
+      path.join(fixtureDir, "wide.csv"),
+      [
+        Array.from({ length: 10 }, (_, c) => `column_${c + 1}`).join(","),
+        ...Array.from({ length: 80 }, (_, r) =>
+          Array.from({ length: 10 }, (_, c) => `row_${r}_cell_value_${c}_extra_wide`).join(","),
+        ),
+      ].join("\n") + "\n",
+    );
     fs.writeFileSync(path.join(fixtureDir, "script.ts"), "export const answer = 42;\n");
     fs.writeFileSync(path.join(fixtureDir, "empty.txt"), "");
     fs.writeFileSync(path.join(fixtureDir, "pixel.png"), TINY_PNG);
@@ -176,6 +192,74 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
       expect(csvText).toContain("basalt");
       expect(csvText).toContain("99.1");
 
+      // Wide multi-line code & wide multi-row CSV keep horizontal scrollbar pinned to visible preview viewport without scrolling to bottom
+      await chrome.clickSelector('[data-entry-name="wide.log"]');
+      await chrome.waitFor(() =>
+        chrome.evalJs<boolean>(`document.querySelector('[data-testid="code-preview"]')?.innerText.includes("line=001")`),
+      );
+      const codeScrollMetrics = await chrome.evalJs<{
+        scrollTop: number;
+        clientH: number;
+        scrollH: number;
+        clientW: number;
+        scrollW: number;
+        bottomVisible: boolean;
+        scrolledLeft: number;
+      }>(`(() => {
+        const el = document.querySelector('[data-testid="code-preview"]');
+        const stage = document.querySelector('[data-testid="preview-stage"]');
+        if (!el || !stage) return { scrollTop: 0, clientH: 0, scrollH: 0, clientW: 0, scrollW: 0, bottomVisible: false, scrolledLeft: 0 };
+        el.scrollLeft = 120;
+        const r = el.getBoundingClientRect();
+        const sr = stage.getBoundingClientRect();
+        return {
+          scrollTop: el.scrollTop,
+          clientH: el.clientHeight,
+          scrollH: el.scrollHeight,
+          clientW: el.clientWidth,
+          scrollW: el.scrollWidth,
+          bottomVisible: r.bottom <= sr.bottom + 1 && r.bottom <= window.innerHeight,
+          scrolledLeft: el.scrollLeft,
+        };
+      })()`);
+      expect(codeScrollMetrics.scrollTop).toBe(0);
+      expect(codeScrollMetrics.scrollH).toBeGreaterThan(codeScrollMetrics.clientH);
+      expect(codeScrollMetrics.scrollW).toBeGreaterThan(codeScrollMetrics.clientW);
+      expect(codeScrollMetrics.bottomVisible).toBe(true);
+      expect(codeScrollMetrics.scrolledLeft).toBeGreaterThan(0);
+
+      await chrome.clickSelector('[data-entry-name="wide.csv"]');
+      await chrome.waitFor(() =>
+        chrome.evalJs<boolean>(`document.querySelector('[data-testid="csv-preview"]')?.innerText.includes("column_10")`),
+      );
+      const csvScrollMetrics = await chrome.evalJs<{
+        clientH: number;
+        scrollH: number;
+        clientW: number;
+        scrollW: number;
+        bottomVisible: boolean;
+        scrolledLeft: number;
+      }>(`(() => {
+        const el = document.querySelector('[data-testid="csv-preview"]');
+        const stage = document.querySelector('[data-testid="preview-stage"]');
+        if (!el || !stage) return { clientH: 0, scrollH: 0, clientW: 0, scrollW: 0, bottomVisible: false, scrolledLeft: 0 };
+        el.scrollLeft = 120;
+        const r = el.getBoundingClientRect();
+        const sr = stage.getBoundingClientRect();
+        return {
+          clientH: el.clientHeight,
+          scrollH: el.scrollHeight,
+          clientW: el.clientWidth,
+          scrollW: el.scrollWidth,
+          bottomVisible: r.bottom <= sr.bottom + 1 && r.bottom <= window.innerHeight,
+          scrolledLeft: el.scrollLeft,
+        };
+      })()`);
+      expect(csvScrollMetrics.scrollH).toBeGreaterThan(csvScrollMetrics.clientH);
+      expect(csvScrollMetrics.scrollW).toBeGreaterThan(csvScrollMetrics.clientW);
+      expect(csvScrollMetrics.bottomVisible).toBe(true);
+      expect(csvScrollMetrics.scrolledLeft).toBeGreaterThan(0);
+
       // Lazy highlight.js code highlighting
       await chrome.clickSelector('[data-entry-name="script.ts"]');
       await chrome.waitFor(() =>
@@ -291,6 +375,45 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
         `Boolean(document.querySelector('[data-testid="quick-look-modal"] [data-testid="inspector-meta"]'))`,
       ),
     ).toBe(false);
+
+    // Quick Look maximize toggle sits immediately next to Close (X) and toggles full viewport size
+    const qlGeometryBefore = await chrome.evalJs<{
+      w: number;
+      h: number;
+      vw: number;
+      vh: number;
+      nextToClose: boolean;
+    }>(`(() => {
+      const m = document.querySelector('[data-testid="quick-look-modal"]');
+      const maxBtn = document.querySelector('[data-testid="quick-look-maximize-btn"]');
+      const closeBtn = document.querySelector('[data-testid="quick-look-close-btn"]');
+      const r = m.getBoundingClientRect();
+      return {
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        nextToClose: Boolean(maxBtn && closeBtn && maxBtn.nextElementSibling === closeBtn),
+      };
+    })()`);
+    expect(qlGeometryBefore.nextToClose).toBe(true);
+    expect(qlGeometryBefore.w).toBeLessThan(qlGeometryBefore.vw);
+
+    await chrome.clickSelector('[data-testid="quick-look-maximize-btn"]');
+    const qlGeometryMax = await chrome.evalJs<{ w: number; h: number; vw: number; vh: number }>(`(() => {
+      const r = document.querySelector('[data-testid="quick-look-modal"]').getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), vw: window.innerWidth, vh: window.innerHeight };
+    })()`);
+    expect(qlGeometryMax.w).toBe(qlGeometryMax.vw);
+    expect(qlGeometryMax.h).toBe(qlGeometryMax.vh);
+
+    await chrome.clickSelector('[data-testid="quick-look-maximize-btn"]');
+    const qlGeometryRestored = await chrome.evalJs<{ w: number; h: number }>(`(() => {
+      const r = document.querySelector('[data-testid="quick-look-modal"]').getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    })()`);
+    expect(qlGeometryRestored.w).toBe(qlGeometryBefore.w);
+    expect(qlGeometryRestored.h).toBe(qlGeometryBefore.h);
 
     const pos1 = await chrome.evalJs<string>(`document.querySelector('[data-testid="quick-look-position"]').innerText`);
     expect(pos1).toBe("3 of 3 selected");

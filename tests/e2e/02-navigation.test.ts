@@ -101,14 +101,30 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     // Place a window sentinel to prove subsequent navigation NEVER reloads the page
     await chrome.evalJs(`window.__spaSentinel = "alive";`);
 
-    // Lazy Sidebar tree expand of /datasets without changing Directory Pane away from "/"
-    await chrome.clickSelector('[data-tree-toggle="/datasets"]');
+    // Lazy Sidebar tree expand of /runs without changing Directory Pane away from "/"
+    await chrome.clickSelector('[data-tree-toggle="/runs"]');
     await chrome.waitFor(() =>
       chrome.evalJs<boolean>(
-        `Boolean(document.querySelector('[data-tree-dir="/datasets"]')) && document.querySelector('[data-testid="location-bar"]').innerText.includes('Root') && !document.querySelector('[data-testid="location-bar"]').innerText.includes('datasets')`,
+        `Boolean(document.querySelector('[data-tree-dir="/runs/2026-12-09"]')) && document.querySelector('[data-testid="location-bar"]').innerText.includes('Root')`,
       ),
     );
-    expect(chrome.requests.some((r) => r.url.endsWith("/datasets/?json"))).toBe(true);
+    expect(chrome.requests.some((r) => r.url.endsWith("/runs/?json"))).toBe(true);
+
+    // Double-click "datasets" folder to navigate via ?json without reload, then right-click Refresh -> Sidebar tree stays expanded!
+    await chrome.dblClickSelector('[data-entry-name="datasets"]');
+    await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
+    await chrome.waitForSelector('[data-ctx-action="refresh"]');
+    await chrome.clickSelector('[data-ctx-action="refresh"]');
+    await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    const treeStillExpanded = await chrome.evalJs<boolean>(
+      `Boolean(document.querySelector('[data-tree-dir="/runs"]')) && Boolean(document.querySelector('[data-tree-dir="/runs/2026-12-09"]'))`,
+    );
+    expect(treeStillExpanded).toBe(true);
+
+    // Go back to "/" before continuing
+    await chrome.pressKey("Backspace");
+    await chrome.waitForSelector('[data-entry-name="alpha.txt"]');
 
     // Double-click "runs" folder to navigate via ?json without reload
     await chrome.dblClickSelector('[data-entry-name="runs"]');
@@ -149,6 +165,11 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
 
   test("Filter (/), Details sorting, Icons <= 2MB lazy thumbnails, Theme toggle, Selection physics (Ctrl/Shift/Ctrl+A/Marquee/middle-click), and 10k-row virtualization", async () => {
     await chrome.navigate(dufsRoot.baseUrl);
+    await chrome.waitFor(() =>
+      chrome.evalJs<boolean>(
+        `window.__spaSentinel === undefined && Boolean(document.querySelector('[data-entry-name="alpha.txt"]'))`,
+      ),
+    );
 
     // "/" opens instant local Filter
     await chrome.pressKey("/");
@@ -183,6 +204,40 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     // Switch back to Details view (Alt+1)
     await chrome.pressKey("1", { modifiers: 1 });
     await chrome.waitForSelector(".wb-details-header");
+
+    // Draggable Details header dividers adjust column widths and align header + rows
+    await chrome.waitForSelector('[data-testid="col-resize-name"]');
+    const colBox1 = await chrome.getBox('[data-testid="col-resize-name"]');
+    await chrome.dragPoints(colBox1.x + colBox1.width / 2, colBox1.y + colBox1.height / 2, colBox1.x - 50, colBox1.y + colBox1.height / 2);
+    const colsAfterNameDrag = await chrome.evalJs<{ headerCols: string; rowCols: string; kindW: number }>(`(() => {
+      const h = document.querySelector('.wb-details-header');
+      const r = document.querySelector('[data-entry-name="alpha.txt"]');
+      const hCols = h ? getComputedStyle(h).gridTemplateColumns.split(' ') : [];
+      return {
+        headerCols: h ? getComputedStyle(h).gridTemplateColumns : '',
+        rowCols: r ? getComputedStyle(r).gridTemplateColumns : '',
+        kindW: parseFloat(hCols[1] || '0'),
+      };
+    })()`);
+    expect(colsAfterNameDrag.kindW).toBeGreaterThan(130);
+    expect(colsAfterNameDrag.rowCols).toBe(colsAfterNameDrag.headerCols);
+
+    const colBox2 = await chrome.getBox('[data-testid="col-resize-kind"]');
+    await chrome.dragPoints(colBox2.x + colBox2.width / 2, colBox2.y + colBox2.height / 2, colBox2.x + 25, colBox2.y + colBox2.height / 2);
+    const sizeAfterKindDrag = await chrome.evalJs<number>(`(() => {
+      const h = document.querySelector('.wb-details-header');
+      const hCols = h ? getComputedStyle(h).gridTemplateColumns.split(' ') : [];
+      return parseFloat(hCols[2] || '0');
+    })()`);
+    expect(sizeAfterKindDrag).toBeLessThan(100);
+
+    // Double-click resets column widths to defaults (Kind=96, Size=108, Modified=146)
+    await chrome.dblClickSelector('[data-testid="col-resize-name"]');
+    const colsAfterReset = await chrome.evalJs<number[]>(`(() => {
+      const h = document.querySelector('.wb-details-header');
+      return h ? getComputedStyle(h).gridTemplateColumns.split(' ').slice(1).map((v) => Math.round(parseFloat(v))) : [];
+    })()`);
+    expect(colsAfterReset).toEqual([96, 108, 146]);
 
     // Theme toggle switches dark <-> light
     const initialTheme = await chrome.evalJs<string>(`document.documentElement.dataset.theme`);

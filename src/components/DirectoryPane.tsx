@@ -9,9 +9,16 @@ import {
   type DropIntentPreview,
 } from "../dnd/entryDragDrop";
 import { formatEntryKind, formatEntrySize, formatTimestamp, isImageFile } from "../lib/format";
+import { startHorizontalDrag } from "../lib/dragResize";
 import { computeVirtualGridRange, computeVirtualRowRange, useScrollContainerMetrics } from "../lib/useVirtualRows";
 import { getRenameSelectionRange } from "../operations/fileOps";
-import { useWorkbenchState, type SortKey, type WorkbenchStore } from "../state/workbenchStore";
+import {
+  DEFAULT_DETAILS_COL_WIDTHS,
+  DETAILS_COL_BOUNDS,
+  useWorkbenchState,
+  type SortKey,
+  type WorkbenchStore,
+} from "../state/workbenchStore";
 import { EntryIcon } from "./EntryIcon";
 
 const DETAILS_ROW_HEIGHT = 32;
@@ -155,6 +162,76 @@ export function DirectoryPane({
 
   const [dragOverSubdir, setDragOverSubdir] = useState<string | null>(null);
   const [uploadDropzoneActive, setUploadDropzoneActive] = useState(false);
+  const [resizingCol, setResizingCol] = useState<"name" | "kind" | "size" | null>(null);
+  const nameColRef = useRef<HTMLDivElement | null>(null);
+
+  const colsWidth = state.detailsColWidths;
+  const detailsGridCols = `minmax(${colsWidth.nameMin}px, 1fr) ${colsWidth.kind}px ${colsWidth.size}px ${colsWidth.mtime}px`;
+  const detailsMinWidth = colsWidth.nameMin + colsWidth.kind + colsWidth.size + colsWidth.mtime + 24;
+
+  const startColumnResize = (col: "name" | "kind" | "size", e: React.MouseEvent) => {
+    e.stopPropagation();
+    const startCols = store.getState().detailsColWidths;
+    const startNameRendered = nameColRef.current?.getBoundingClientRect().width ?? startCols.nameMin;
+    const containerInnerWidth = Math.max(200, (scrollRef.current?.clientWidth ?? 600) - 24);
+    setResizingCol(col);
+
+    startHorizontalDrag(
+      e,
+      (dx) => {
+        if (col === "name") {
+          if (dx >= 0) {
+            const shrinkKind = Math.min(dx, Math.max(0, startCols.kind - DEFAULT_DETAILS_COL_WIDTHS.kind));
+            const nextKind = startCols.kind - shrinkKind;
+            const extraName = dx - shrinkKind;
+            const nextNameMin =
+              extraName > 0
+                ? Math.max(DETAILS_COL_BOUNDS.nameMin[0], startNameRendered + extraName)
+                : startCols.nameMin;
+            store.setDetailsColWidths({ ...startCols, nameMin: nextNameMin, kind: nextKind });
+          } else {
+            const targetName = startNameRendered + dx;
+            const budget = Math.max(DETAILS_COL_BOUNDS.nameMin[0], containerInnerWidth - startCols.size - startCols.mtime);
+            const flexCap = Math.max(DETAILS_COL_BOUNDS.nameMin[0], budget - startCols.kind);
+            if (targetName >= flexCap) {
+              store.setDetailsColWidths({
+                ...startCols,
+                nameMin: Math.max(DETAILS_COL_BOUNDS.nameMin[0], targetName),
+              });
+            } else {
+              const clampedName = Math.max(DETAILS_COL_BOUNDS.nameMin[0], targetName);
+              const growKind = flexCap - clampedName;
+              const nextNameMin = Math.min(startCols.nameMin, DEFAULT_DETAILS_COL_WIDTHS.nameMin);
+              store.setDetailsColWidths({
+                ...startCols,
+                nameMin: nextNameMin,
+                kind: startCols.kind + growKind,
+              });
+            }
+          }
+        } else if (col === "kind") {
+          const minDelta = Math.max(DETAILS_COL_BOUNDS.kind[0] - startCols.kind, startCols.size - DETAILS_COL_BOUNDS.size[1]);
+          const maxDelta = Math.min(DETAILS_COL_BOUNDS.kind[1] - startCols.kind, startCols.size - DETAILS_COL_BOUNDS.size[0]);
+          const delta = Math.max(minDelta, Math.min(maxDelta, dx));
+          store.setDetailsColWidths({
+            ...startCols,
+            kind: startCols.kind + delta,
+            size: startCols.size - delta,
+          });
+        } else {
+          const minDelta = Math.max(DETAILS_COL_BOUNDS.size[0] - startCols.size, startCols.mtime - DETAILS_COL_BOUNDS.mtime[1]);
+          const maxDelta = Math.min(DETAILS_COL_BOUNDS.size[1] - startCols.size, startCols.mtime - DETAILS_COL_BOUNDS.mtime[0]);
+          const delta = Math.max(minDelta, Math.min(maxDelta, dx));
+          store.setDetailsColWidths({
+            ...startCols,
+            size: startCols.size + delta,
+            mtime: startCols.mtime - delta,
+          });
+        }
+      },
+      () => setResizingCol(null),
+    );
+  };
 
   const subdirDropProps = (entry: Entry) => {
     if (!isDirEntry(entry) || !onDropOnDir) return {};
@@ -443,20 +520,64 @@ export function DirectoryPane({
           </div>
         )}
         {state.viewMode === "details" ? (
-          <>
+          <div
+            className="wb-details-table"
+            style={{
+              minWidth: detailsMinWidth,
+              ["--wb-details-cols" as string]: detailsGridCols,
+            }}
+          >
             <div className="wb-details-header">
-              <div>
+              <div ref={nameColRef} className="wb-details-col">
                 <button type="button" className="wb-sort-btn" data-sort-col="name" onClick={() => store.setSort("name")}>
                   Name {renderSortIcon("name")}
                 </button>
+                <div
+                  className="wb-col-resizer"
+                  data-testid="col-resize-name"
+                  data-resizing={resizingCol === "name" ? "true" : undefined}
+                  title="Drag to resize Name / Kind columns (double-click to reset)"
+                  onMouseDown={(e) => startColumnResize("name", e)}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    store.resetDetailsColWidths();
+                  }}
+                />
               </div>
-              <div>Kind</div>
-              <div style={{ textAlign: "right" }}>
+              <div className="wb-details-col" style={{ padding: "0 8px" }}>
+                <span>Kind</span>
+                <div
+                  className="wb-col-resizer"
+                  data-testid="col-resize-kind"
+                  data-resizing={resizingCol === "kind" ? "true" : undefined}
+                  title="Drag to resize Kind / Size columns (double-click to reset)"
+                  onMouseDown={(e) => startColumnResize("kind", e)}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    store.resetDetailsColWidths();
+                  }}
+                />
+              </div>
+              <div className="wb-details-col" style={{ justifyContent: "flex-end", padding: "0 8px" }}>
                 <button type="button" className="wb-sort-btn" data-sort-col="size" onClick={() => store.setSort("size")}>
                   Size {renderSortIcon("size")}
                 </button>
+                <div
+                  className="wb-col-resizer"
+                  data-testid="col-resize-size"
+                  data-resizing={resizingCol === "size" ? "true" : undefined}
+                  title="Drag to resize Size / Modified columns (double-click to reset)"
+                  onMouseDown={(e) => startColumnResize("size", e)}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    store.resetDetailsColWidths();
+                  }}
+                />
               </div>
-              <div style={{ textAlign: "right" }}>
+              <div className="wb-details-col" style={{ justifyContent: "flex-end", paddingLeft: 8 }}>
                 <button type="button" className="wb-sort-btn" data-sort-col="mtime" onClick={() => store.setSort("mtime")}>
                   Modified {renderSortIcon("mtime")}
                 </button>
@@ -541,13 +662,13 @@ export function DirectoryPane({
                           </button>
                         )}
                       </div>
-                      <div style={{ fontSize: 12, color: "var(--ink-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <div style={{ fontSize: 12, color: "var(--ink-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 8px" }}>
                         {formatEntryKind(entry)}
                       </div>
-                      <div className="mono tabular" style={{ textAlign: "right", fontSize: 11.5, color: "var(--ink-secondary)" }}>
+                      <div className="mono tabular" style={{ textAlign: "right", fontSize: 11.5, color: "var(--ink-secondary)", padding: "0 8px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {formatEntrySize(entry)}
                       </div>
-                      <div className="mono tabular" style={{ textAlign: "right", fontSize: 11.5, color: "var(--ink-secondary)" }}>
+                      <div className="mono tabular" style={{ textAlign: "right", fontSize: 11.5, color: "var(--ink-secondary)", paddingLeft: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {formatTimestamp(entry.mtime)}
                       </div>
                     </div>
@@ -555,7 +676,7 @@ export function DirectoryPane({
                 })}
               </div>
             )}
-          </>
+          </div>
         ) : visibleEntries.length === 0 ? (
           emptyDirectoryEl
         ) : (

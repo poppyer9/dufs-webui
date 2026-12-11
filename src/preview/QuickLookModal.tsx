@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from "lucide-react";
 import {
   formatDufsErrorMessage,
   isDirEntry,
@@ -54,6 +54,7 @@ export function QuickLookModal({
   const [editorSaving, setEditorSaving] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [pendingDiscardAction, setPendingDiscardAction] = useState<"exit-edit" | "close-modal" | null>(null);
+  const [maximized, setMaximized] = useState(false);
 
   const entryPath = entry ? joinDirAndName(state.directory.href, entry.name) : "";
   const editorReady = editing && loadedEditPath === entryPath;
@@ -191,12 +192,25 @@ export function QuickLookModal({
     <div
       className="wb-modal-backdrop"
       data-testid="quick-look-backdrop"
+      data-maximized={maximized ? "true" : undefined}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) requestCloseModal();
       }}
     >
-      <div className="wb-ql-modal" data-testid="quick-look-modal" role="dialog" aria-label={entry.name}>
-        <div className="wb-ql-header">
+      <div
+        className="wb-ql-modal"
+        data-testid="quick-look-modal"
+        data-maximized={maximized ? "true" : undefined}
+        role="dialog"
+        aria-label={entry.name}
+      >
+        <div
+          className="wb-ql-header"
+          onDoubleClick={(e) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            setMaximized((m) => !m);
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <EntryIcon entry={entry} size={15} />
             <span style={{ fontWeight: 600, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -236,6 +250,18 @@ export function QuickLookModal({
             <span style={{ fontSize: 11.5, color: "var(--ink-muted)", marginRight: 4 }}>
               {editing ? "Ctrl+S save · Esc exit" : "↑ ↓ step · E edit · Space close"}
             </span>
+            <button
+              type="button"
+              className="wb-btn wb-btn-icon"
+              data-testid="quick-look-maximize-btn"
+              data-active={maximized ? "true" : undefined}
+              aria-label={maximized ? "Restore size" : "Maximize"}
+              aria-pressed={maximized}
+              title={maximized ? "Restore size" : "Maximize"}
+              onClick={() => setMaximized((m) => !m)}
+            >
+              {maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
             <button
               type="button"
               className="wb-btn wb-btn-icon"

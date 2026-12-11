@@ -29,14 +29,16 @@ export function CodeSliceView({
 
   return (
     <div className="wb-code-wrap" data-testid={testId}>
-      <div className="wb-code-gutter mono tabular" aria-hidden="true">
-        {Array.from({ length: lineCount }, (_, idx) => (
-          <div key={idx}>{idx + 1}</div>
-        ))}
+      <div className="wb-code-inner">
+        <div className="wb-code-gutter mono tabular" aria-hidden="true">
+          {Array.from({ length: lineCount }, (_, idx) => (
+            <div key={idx}>{idx + 1}</div>
+          ))}
+        </div>
+        <pre className="wb-code-pre mono">
+          <code className="hljs" dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
+        </pre>
       </div>
-      <pre className="wb-code-pre mono">
-        <code className="hljs" dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
-      </pre>
     </div>
   );
 }
