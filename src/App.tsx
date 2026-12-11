@@ -1399,9 +1399,9 @@ export function App({ store }: { store: WorkbenchStore }) {
                   : ""}
           </span>
           <span
+            className="wb-badge"
             data-testid="app-version"
-            title={`dufs-webui ${APP_VERSION}`}
-            style={{ color: "var(--ink-muted)" }}
+            title={`dufs-webui v${APP_VERSION}`}
           >
             v{APP_VERSION}
           </span>
