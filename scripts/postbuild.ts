@@ -5,7 +5,7 @@ const distHtmlPath = resolve(import.meta.dirname, "../dist/index.html");
 
 export function rewriteDistHtml(html: string): string {
   const rewritten = html
-    .replace(/(src|href)=(["'])(?:\.\/|\/)(assets\/|favicon\.ico)/g, "$1=$2__ASSETS_PREFIX__$3")
+    .replace(/(src|href)=(["'])(?:\.\/|\/)assets\//g, '$1=$2__ASSETS_PREFIX__assets/')
     .replace(/crossorigin(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?\s*/g, "");
 
   if (!rewritten.includes('<template id="index-data">__INDEX_DATA__</template>')) {
@@ -21,8 +21,8 @@ export function rewriteDistHtml(html: string): string {
     throw new Error("postbuild failed: missing __ASSETS_PREFIX__ asset references in dist/index.html");
   }
 
-  if (/(src|href)=["'](?:\.\/|\/)(?:assets\/|favicon\.ico)/.test(rewritten)) {
-    throw new Error("postbuild failed: unrewritten root asset reference remains in dist/index.html");
+  if (/(src|href)=["'](?:\.\/|\/)assets\//.test(rewritten)) {
+    throw new Error("postbuild failed: unrewritten /assets/ reference remains in dist/index.html");
   }
 
   return rewritten;

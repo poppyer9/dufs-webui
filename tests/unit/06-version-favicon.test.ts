@@ -18,19 +18,18 @@ describe("Build-epoch versioning (0.1.<epoch>)", () => {
 });
 
 describe("postbuild favicon and version placeholder enforcement", () => {
-  test("rewrites ./favicon.ico and /favicon.ico to __ASSETS_PREFIX__favicon.ico and rejects unreplaced __APP_VERSION__", () => {
+  test("rewrites hashed favicon assets to __ASSETS_PREFIX__assets/ and rejects unreplaced __APP_VERSION__", () => {
     const html = [
       '<!doctype html><html><head>',
       '<meta name="app-version" content="0.1.1765422600" />',
       '<link rel="icon" type="image/png" sizes="128x128" href="./assets/favicon-abc123.png" />',
-      '<link rel="icon" type="image/x-icon" href="./favicon.ico" />',
+      '<link rel="icon" type="image/x-icon" href="./assets/favicon-def456.ico" />',
       '<script type="module" crossorigin src="/assets/index-abc123.js"></script>',
       '</head><body><template id="index-data">__INDEX_DATA__</template></body></html>',
     ].join("");
     const out = rewriteDistHtml(html);
     expect(out).toContain('href="__ASSETS_PREFIX__assets/favicon-abc123.png"');
-    expect(out).toContain('href="__ASSETS_PREFIX__favicon.ico"');
-    expect(out).not.toContain('href="./favicon.ico"');
+    expect(out).toContain('href="__ASSETS_PREFIX__assets/favicon-def456.ico"');
 
     const unreplacedVersion = html.replace("0.1.1765422600", "__APP_VERSION__");
     expect(() => rewriteDistHtml(unreplacedVersion)).toThrow();

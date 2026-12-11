@@ -16,6 +16,19 @@ const TINY_PNG = Buffer.from(
   "base64",
 );
 
+async function assertFaviconsLoaded(chrome: ChromeSession, expectedPrefix?: string): Promise<void> {
+  const iconUrls = await chrome.evalJs<string[]>(
+    `Array.from(document.querySelectorAll('link[rel="icon"]')).map((l) => l.href)`,
+  );
+  expect(iconUrls.length).toBe(2);
+  for (const iconUrl of iconUrls) {
+    if (expectedPrefix) expect(iconUrl).toContain(expectedPrefix);
+    const res = await fetch(iconUrl);
+    expect(res.status).toBe(200);
+    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(100);
+  }
+}
+
 describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection", () => {
   let rootFixtureDir: string;
   let prefixFixtureDir: string;
@@ -233,15 +246,7 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
       `document.querySelector('[data-testid="app-version"]')?.textContent?.trim() ?? ''`,
     );
     expect(rootUiVer).toBe(`v${rootMetaVer}`);
-    const rootIcons = await chrome.evalJs<string[]>(
-      `Array.from(document.querySelectorAll('link[rel="icon"]')).map((l) => l.href)`,
-    );
-    expect(rootIcons.length).toBe(2);
-    for (const iconUrl of rootIcons) {
-      const res = await fetch(iconUrl);
-      expect(res.status).toBe(200);
-      expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(100);
-    }
+    await assertFaviconsLoaded(chrome);
 
     expect(chrome.exceptions).toEqual([]);
   }, 30_000);
@@ -252,16 +257,7 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/sub/");
     await chrome.waitForSelector('[data-entry-name="docs"]');
 
-    const prefixIcons = await chrome.evalJs<string[]>(
-      `Array.from(document.querySelectorAll('link[rel="icon"]')).map((l) => l.href)`,
-    );
-    expect(prefixIcons.length).toBe(2);
-    for (const iconUrl of prefixIcons) {
-      expect(iconUrl).toContain("/sub/");
-      const res = await fetch(iconUrl);
-      expect(res.status).toBe(200);
-      expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(100);
-    }
+    await assertFaviconsLoaded(chrome, "/sub/");
 
     await chrome.dblClickSelector('[data-entry-name="docs"]');
     await chrome.waitForSelector('[data-entry-name="guide.md"]');
