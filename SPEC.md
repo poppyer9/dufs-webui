@@ -1,7 +1,7 @@
 # dufs-webui v1 Specification
 
 **Status:** approved  
-**Layout Architecture:** Variant C (`Dolphin / Finder` — see [`DESIGN.md`](./DESIGN.md) and archived prototype branch `prototype/layout-variants`)  
+**Layout Architecture:** Variant C (`Dolphin / Finder` — see [`DESIGN.md`](./DESIGN.md))  
 **Canonical Vocabulary:** [`GLOSSARY.md`](./GLOSSARY.md)  
 **Architectural Decisions:** [`ADR-0001`](./docs/adr/0001-split-assets-spa-over-unmodified-dufs.md), [`ADR-0002`](./docs/adr/0002-single-pane-workbench-without-split-view.md), [`ADR-0003`](./docs/adr/0003-pre-mint-share-tokens-on-selection-for-os-drag-out.md)
 

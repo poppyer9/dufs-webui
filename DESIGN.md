@@ -1,7 +1,7 @@
 # dufs-webui Visual & Interaction Design Specification
 
 **Chosen Architecture:** Variant C (`Dolphin / Finder` — Dual-Toolbar Desktop **Workbench**)  
-**Primary-Source Prototype:** Archived on git branch `prototype/layout-variants` (`34be732`) alongside rejected alternatives (`VariantAWorkbench` and `VariantBPrimer`) after evaluating `?variant=A|B|C` live at `1440×900`.  
+**Primary-Source Prototype:** Variant C was selected over rejected alternatives (`VariantAWorkbench` and `VariantBPrimer`) after evaluating `?variant=A|B|C` live at `1440×900`.  
 **Canonical Vocabulary:** Strictly aligned with [`GLOSSARY.md`](./GLOSSARY.md) and [`docs/adr/0001..0003.md`](./docs/adr/).
 
 ---

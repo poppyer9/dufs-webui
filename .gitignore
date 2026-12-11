@@ -1,3 +1,8 @@
 node_modules/
 dist/
 .scratch/
+coverage/
+*.log
+.env
+.env.*
+.DS_Store

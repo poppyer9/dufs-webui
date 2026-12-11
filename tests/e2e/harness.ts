@@ -7,6 +7,16 @@ export const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 export const DIST_DIR = path.join(REPO_ROOT, "dist");
 export const SCRATCH_E2E_DIR = path.join(REPO_ROOT, ".scratch/e2e-tmp");
 
+function resolveBinary(envKey: string, candidates: string[]): string {
+  const fromEnv = process.env[envKey]?.trim();
+  if (fromEnv) return fromEnv;
+  for (const name of candidates) {
+    const resolved = Bun.which(name);
+    if (resolved) return resolved;
+  }
+  throw new Error(`Could not find ${candidates.join(" / ")}; set ${envKey} or add it to PATH.`);
+}
+
 export function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -89,7 +99,8 @@ export async function startDufsServer(opts: DufsInstanceOptions): Promise<DufsIn
     args.push("-a", rule);
   }
 
-  const proc = spawn("/usr/bin/dufs", args, {
+  const dufsBin = resolveBinary("DUFS_BIN", ["dufs"]);
+  const proc = spawn(dufsBin, args, {
     cwd: REPO_ROOT,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -233,8 +244,14 @@ export async function launchChromeSession(name = "session"): Promise<ChromeSessi
   fs.mkdirSync(SCRATCH_E2E_DIR, { recursive: true });
   const profileDir = fs.mkdtempSync(path.join(SCRATCH_E2E_DIR, `chrome-${name}-`));
 
+  const chromeBin = resolveBinary("CHROME_BIN", [
+    "google-chrome-stable",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+  ]);
   const chromeProc = spawn(
-    "/usr/bin/google-chrome-stable",
+    chromeBin,
     [
       "--headless=new",
       "--no-sandbox",
