@@ -294,7 +294,7 @@
   user-select: none;
 }
 
-.wb-details-table {
+.wb-details-grid {
   width: 100%;
 }
 
@@ -340,7 +340,6 @@
   height: 14px;
   margin: auto 0;
   background: var(--border-hairline);
-  transition: background 100ms ease, height 100ms ease;
 }
 
 .wb-col-resizer:hover::after,

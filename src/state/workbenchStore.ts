@@ -480,7 +480,10 @@ export class WorkbenchStore {
     }
   }
 
-  async refresh(): Promise<void> {
+  async refresh(options?: { refreshTree?: boolean }): Promise<void> {
+    if (options?.refreshTree) {
+      this.refreshExpandedTree({ skipDir: this.state.directory.href });
+    }
     await this.navigateTo(this.state.directory.href, {
       pushHistory: false,
       focusName: this.state.selection.focusedName ?? undefined,
@@ -714,7 +717,7 @@ export class WorkbenchStore {
     this.emit({ transferSummary });
   }
 
-  clearTreeCache(options?: { skipDir?: string }): void {
+  refreshExpandedTree(options?: { skipDir?: string }): void {
     const skipDir = options?.skipDir ? normalizeDirPath(options.skipDir) : null;
     const expanded = [...this.state.expandedTreePaths];
     const nextTreeChildren: Record<string, Entry[]> = {};

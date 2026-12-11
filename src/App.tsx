@@ -143,7 +143,7 @@ export function App({ store }: { store: WorkbenchStore }) {
       new TransferQueue(store.client, {
         onDirectorySettled: (settledDir) => {
           const curDir = store.getState().directory.href;
-          store.clearTreeCache({ skipDir: curDir === settledDir ? curDir : undefined });
+          store.refreshExpandedTree({ skipDir: curDir === settledDir ? curDir : undefined });
           if (curDir !== settledDir) return;
           const prevTimer = settledTimersRef.current.get(settledDir);
           if (prevTimer) clearTimeout(prevTimer);
@@ -398,16 +398,14 @@ export function App({ store }: { store: WorkbenchStore }) {
       if (clip.mode === "cut") {
         store.setClipboard(null);
       }
-      store.clearTreeCache({ skipDir: cur.directory.href });
-      await store.refresh();
+      await store.refresh({ refreshTree: true });
       showNotice(
         `${clip.mode === "cut" ? "Moved" : "Pasted"} ${summary.completed} ${summary.completed === 1 ? "item" : "items"}` +
           (summary.skipped > 0 ? ` (${summary.skipped} skipped)` : ""),
       );
     } catch (err) {
       if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
-        store.clearTreeCache({ skipDir: cur.directory.href });
-        await store.refresh();
+        await store.refresh({ refreshTree: true });
       }
       if (!(err instanceof ConflictCancelledError)) {
         store.setErrorBanner(formatDufsErrorMessage(err));
@@ -435,10 +433,10 @@ export function App({ store }: { store: WorkbenchStore }) {
           await store.client.createDirectory(joinDirAndName(destDir, relDir));
         }
         if (plan.emptyDirs.length > 0 && plan.files.length === 0) {
-          const isCurrent = store.getState().directory.href === normalizeDirPath(destDir);
-          store.clearTreeCache({ skipDir: isCurrent ? destDir : undefined });
-          if (isCurrent) {
-            await store.refresh();
+          if (store.getState().directory.href === normalizeDirPath(destDir)) {
+            await store.refresh({ refreshTree: true });
+          } else {
+            store.refreshExpandedTree();
           }
         }
         if (plan.files.length > 0) {
@@ -484,16 +482,14 @@ export function App({ store }: { store: WorkbenchStore }) {
             resolveConflict: askConflictDecision,
           });
           if (!result.handled || result.noOp) return;
-          store.clearTreeCache({ skipDir: curDir.href });
-          await store.refresh();
+          await store.refresh({ refreshTree: true });
           showNotice(
             `${result.mode === "cut" ? "Moved" : "Copied"} ${result.completed} ${result.completed === 1 ? "item" : "items"}` +
               (result.skipped > 0 ? ` (${result.skipped} skipped)` : ""),
           );
         } catch (err) {
           if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
-            store.clearTreeCache({ skipDir: store.getState().directory.href });
-            await store.refresh();
+            await store.refresh({ refreshTree: true });
           }
           if (!(err instanceof ConflictCancelledError)) {
             store.setErrorBanner(formatDufsErrorMessage(err));
@@ -580,8 +576,7 @@ export function App({ store }: { store: WorkbenchStore }) {
     } catch (err) {
       setDeleteDialogEntries(null);
       store.setErrorBanner(formatDufsErrorMessage(err));
-      store.clearTreeCache({ skipDir: store.getState().directory.href });
-      await store.refresh();
+      await store.refresh({ refreshTree: true });
     }
   }, [deleteDialogEntries, showNotice, store]);
 
@@ -602,7 +597,7 @@ export function App({ store }: { store: WorkbenchStore }) {
         await store.client.saveText(targetPath, "");
       }
       setNameDialog(null);
-      store.clearTreeCache({ skipDir: cur.directory.href });
+      store.refreshExpandedTree({ skipDir: cur.directory.href });
       await store.navigateTo(cur.directory.href, { pushHistory: false, focusName: name });
     },
     [store],
@@ -702,8 +697,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           setNameDialog("file");
           break;
         case "refresh":
-          store.clearTreeCache({ skipDir: cur.directory.href });
-          await store.refresh();
+          await store.refresh({ refreshTree: true });
           break;
       }
     },

@@ -30,8 +30,7 @@ export function AuthControls({ store }: { store: WorkbenchStore }) {
         store.setErrorBanner(formatDufsErrorMessage(err));
       }
     }
-    store.clearTreeCache({ skipDir: state.directory.href });
-    await store.refresh();
+    await store.refresh({ refreshTree: true });
   };
 
   const handleLogout = async () => {
@@ -40,8 +39,7 @@ export function AuthControls({ store }: { store: WorkbenchStore }) {
     } catch {
       // Ignore expected 401 from LOGOUT
     }
-    store.clearTreeCache({ skipDir: state.directory.href });
-    await store.refresh();
+    await store.refresh({ refreshTree: true });
   };
 
   return (

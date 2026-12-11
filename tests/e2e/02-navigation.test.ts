@@ -222,6 +222,22 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     expect(colsAfterNameDrag.kindW).toBeGreaterThan(130);
     expect(colsAfterNameDrag.rowCols).toBe(colsAfterNameDrag.headerCols);
 
+    // Drag Name|Kind right past default Kind=96 -> widens Name immediately with zero dead zone
+    const colBox1Right = await chrome.getBox('[data-testid="col-resize-name"]');
+    const nameBeforeRightDrag = await chrome.evalJs<number>(
+      `parseFloat(getComputedStyle(document.querySelector('.wb-details-header')).gridTemplateColumns.split(' ')[0] || '0')`,
+    );
+    await chrome.dragPoints(
+      colBox1Right.x + colBox1Right.width / 2,
+      colBox1Right.y + colBox1Right.height / 2,
+      colBox1Right.x + 60,
+      colBox1Right.y + colBox1Right.height / 2,
+    );
+    const nameAfterRightDrag = await chrome.evalJs<number>(
+      `parseFloat(getComputedStyle(document.querySelector('.wb-details-header')).gridTemplateColumns.split(' ')[0] || '0')`,
+    );
+    expect(nameAfterRightDrag).toBeGreaterThan(nameBeforeRightDrag + 45);
+
     const colBox2 = await chrome.getBox('[data-testid="col-resize-kind"]');
     await chrome.dragPoints(colBox2.x + colBox2.width / 2, colBox2.y + colBox2.height / 2, colBox2.x + 25, colBox2.y + colBox2.height / 2);
     const sizeAfterKindDrag = await chrome.evalJs<number>(`(() => {

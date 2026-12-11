@@ -406,8 +406,7 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
     runVersion = 2;
     requests.length = 0;
 
-    store.clearTreeCache({ skipDir: "/runs" });
-    await store.refresh();
+    await store.refresh({ refreshTree: true });
     // Wait for background expanded-branch re-fetches to settle
     await new Promise((r) => setTimeout(r, 10));
 

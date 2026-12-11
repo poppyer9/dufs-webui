@@ -18,6 +18,34 @@ const TINY_PNG = Buffer.from(
 
 const MINIMAL_PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
 
+async function readPreviewScrollMetrics(chrome: ChromeSession, selector: string) {
+  return chrome.evalJs<{
+    scrollTop: number;
+    clientH: number;
+    scrollH: number;
+    clientW: number;
+    scrollW: number;
+    bottomVisible: boolean;
+    scrolledLeft: number;
+  }>(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    const stage = document.querySelector('[data-testid="preview-stage"]');
+    if (!el || !stage) return { scrollTop: 0, clientH: 0, scrollH: 0, clientW: 0, scrollW: 0, bottomVisible: false, scrolledLeft: 0 };
+    el.scrollLeft = 120;
+    const r = el.getBoundingClientRect();
+    const sr = stage.getBoundingClientRect();
+    return {
+      scrollTop: el.scrollTop,
+      clientH: el.clientHeight,
+      scrollH: el.scrollHeight,
+      clientW: el.clientWidth,
+      scrollW: el.scrollWidth,
+      bottomVisible: r.bottom <= sr.bottom + 1 && r.bottom <= window.innerHeight,
+      scrolledLeft: el.scrollLeft,
+    };
+  })()`);
+}
+
 describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured views, and EditorSurface", () => {
   let fixtureDir: string;
   let noHashDir: string;
@@ -197,31 +225,7 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
       await chrome.waitFor(() =>
         chrome.evalJs<boolean>(`document.querySelector('[data-testid="code-preview"]')?.innerText.includes("line=001")`),
       );
-      const codeScrollMetrics = await chrome.evalJs<{
-        scrollTop: number;
-        clientH: number;
-        scrollH: number;
-        clientW: number;
-        scrollW: number;
-        bottomVisible: boolean;
-        scrolledLeft: number;
-      }>(`(() => {
-        const el = document.querySelector('[data-testid="code-preview"]');
-        const stage = document.querySelector('[data-testid="preview-stage"]');
-        if (!el || !stage) return { scrollTop: 0, clientH: 0, scrollH: 0, clientW: 0, scrollW: 0, bottomVisible: false, scrolledLeft: 0 };
-        el.scrollLeft = 120;
-        const r = el.getBoundingClientRect();
-        const sr = stage.getBoundingClientRect();
-        return {
-          scrollTop: el.scrollTop,
-          clientH: el.clientHeight,
-          scrollH: el.scrollHeight,
-          clientW: el.clientWidth,
-          scrollW: el.scrollWidth,
-          bottomVisible: r.bottom <= sr.bottom + 1 && r.bottom <= window.innerHeight,
-          scrolledLeft: el.scrollLeft,
-        };
-      })()`);
+      const codeScrollMetrics = await readPreviewScrollMetrics(chrome, '[data-testid="code-preview"]');
       expect(codeScrollMetrics.scrollTop).toBe(0);
       expect(codeScrollMetrics.scrollH).toBeGreaterThan(codeScrollMetrics.clientH);
       expect(codeScrollMetrics.scrollW).toBeGreaterThan(codeScrollMetrics.clientW);
@@ -232,29 +236,7 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
       await chrome.waitFor(() =>
         chrome.evalJs<boolean>(`document.querySelector('[data-testid="csv-preview"]')?.innerText.includes("column_10")`),
       );
-      const csvScrollMetrics = await chrome.evalJs<{
-        clientH: number;
-        scrollH: number;
-        clientW: number;
-        scrollW: number;
-        bottomVisible: boolean;
-        scrolledLeft: number;
-      }>(`(() => {
-        const el = document.querySelector('[data-testid="csv-preview"]');
-        const stage = document.querySelector('[data-testid="preview-stage"]');
-        if (!el || !stage) return { clientH: 0, scrollH: 0, clientW: 0, scrollW: 0, bottomVisible: false, scrolledLeft: 0 };
-        el.scrollLeft = 120;
-        const r = el.getBoundingClientRect();
-        const sr = stage.getBoundingClientRect();
-        return {
-          clientH: el.clientHeight,
-          scrollH: el.scrollHeight,
-          clientW: el.clientWidth,
-          scrollW: el.scrollWidth,
-          bottomVisible: r.bottom <= sr.bottom + 1 && r.bottom <= window.innerHeight,
-          scrolledLeft: el.scrollLeft,
-        };
-      })()`);
+      const csvScrollMetrics = await readPreviewScrollMetrics(chrome, '[data-testid="csv-preview"]');
       expect(csvScrollMetrics.scrollH).toBeGreaterThan(csvScrollMetrics.clientH);
       expect(csvScrollMetrics.scrollW).toBeGreaterThan(csvScrollMetrics.clientW);
       expect(csvScrollMetrics.bottomVisible).toBe(true);

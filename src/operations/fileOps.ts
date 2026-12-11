@@ -114,11 +114,11 @@ export async function ensureAuthForWrite(
 export async function refreshDirectoryOrSearch(store: WorkbenchStore, focusName?: string): Promise<void> {
   const cur = store.getState();
   if (cur.searchResults !== null && cur.searchQuery) {
-    store.clearTreeCache();
+    store.refreshExpandedTree();
     const refreshedSearch = await store.client.searchDirectory(cur.directory.href, cur.searchQuery);
     store.setSearchState(cur.searchQuery, refreshedSearch.paths);
   } else {
-    store.clearTreeCache({ skipDir: cur.directory.href });
+    store.refreshExpandedTree({ skipDir: cur.directory.href });
     await store.navigateTo(cur.directory.href, { pushHistory: false, focusName });
   }
 }

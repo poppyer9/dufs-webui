@@ -29,6 +29,50 @@ const ICONS_ROW_STRIDE = ICONS_TILE_HEIGHT + ICONS_GAP;
 const ICONS_PADDING = 16;
 const THUMB_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
 
+type ResizableDetailsCol = "name" | "kind" | "size";
+
+function resizeAdjacentCols(
+  a: number,
+  b: number,
+  aBounds: readonly [number, number],
+  bBounds: readonly [number, number],
+  dx: number,
+): [number, number] {
+  const minDelta = Math.max(aBounds[0] - a, b - bBounds[1]);
+  const maxDelta = Math.min(aBounds[1] - a, b - bBounds[0]);
+  const delta = Math.max(minDelta, Math.min(maxDelta, dx));
+  return [a + delta, b - delta];
+}
+
+function ColumnResizer({
+  col,
+  title,
+  resizing,
+  onMouseDown,
+  onReset,
+}: {
+  col: ResizableDetailsCol;
+  title: string;
+  resizing: boolean;
+  onMouseDown: (e: React.MouseEvent) => void;
+  onReset: () => void;
+}) {
+  return (
+    <div
+      className="wb-col-resizer"
+      data-testid={`col-resize-${col}`}
+      data-resizing={resizing ? "true" : undefined}
+      title={title}
+      onMouseDown={onMouseDown}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onReset();
+      }}
+    />
+  );
+}
+
 function LazyThumb({ entry, url }: { entry: Entry; url: string }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
@@ -162,14 +206,14 @@ export function DirectoryPane({
 
   const [dragOverSubdir, setDragOverSubdir] = useState<string | null>(null);
   const [uploadDropzoneActive, setUploadDropzoneActive] = useState(false);
-  const [resizingCol, setResizingCol] = useState<"name" | "kind" | "size" | null>(null);
+  const [resizingCol, setResizingCol] = useState<ResizableDetailsCol | null>(null);
   const nameColRef = useRef<HTMLDivElement | null>(null);
 
   const colsWidth = state.detailsColWidths;
   const detailsGridCols = `minmax(${colsWidth.nameMin}px, 1fr) ${colsWidth.kind}px ${colsWidth.size}px ${colsWidth.mtime}px`;
   const detailsMinWidth = colsWidth.nameMin + colsWidth.kind + colsWidth.size + colsWidth.mtime + 24;
 
-  const startColumnResize = (col: "name" | "kind" | "size", e: React.MouseEvent) => {
+  const startColumnResize = (col: ResizableDetailsCol, e: React.MouseEvent) => {
     e.stopPropagation();
     const startCols = store.getState().detailsColWidths;
     const startNameRendered = nameColRef.current?.getBoundingClientRect().width ?? startCols.nameMin;
@@ -183,10 +227,9 @@ export function DirectoryPane({
           if (dx >= 0) {
             const shrinkKind = Math.min(dx, Math.max(0, startCols.kind - DEFAULT_DETAILS_COL_WIDTHS.kind));
             const nextKind = startCols.kind - shrinkKind;
-            const extraName = dx - shrinkKind;
             const nextNameMin =
-              extraName > 0
-                ? Math.max(DETAILS_COL_BOUNDS.nameMin[0], startNameRendered + extraName)
+              dx > shrinkKind
+                ? Math.max(DETAILS_COL_BOUNDS.nameMin[0], startNameRendered + dx)
                 : startCols.nameMin;
             store.setDetailsColWidths({ ...startCols, nameMin: nextNameMin, kind: nextKind });
           } else {
@@ -210,23 +253,23 @@ export function DirectoryPane({
             }
           }
         } else if (col === "kind") {
-          const minDelta = Math.max(DETAILS_COL_BOUNDS.kind[0] - startCols.kind, startCols.size - DETAILS_COL_BOUNDS.size[1]);
-          const maxDelta = Math.min(DETAILS_COL_BOUNDS.kind[1] - startCols.kind, startCols.size - DETAILS_COL_BOUNDS.size[0]);
-          const delta = Math.max(minDelta, Math.min(maxDelta, dx));
-          store.setDetailsColWidths({
-            ...startCols,
-            kind: startCols.kind + delta,
-            size: startCols.size - delta,
-          });
+          const [kind, size] = resizeAdjacentCols(
+            startCols.kind,
+            startCols.size,
+            DETAILS_COL_BOUNDS.kind,
+            DETAILS_COL_BOUNDS.size,
+            dx,
+          );
+          store.setDetailsColWidths({ ...startCols, kind, size });
         } else {
-          const minDelta = Math.max(DETAILS_COL_BOUNDS.size[0] - startCols.size, startCols.mtime - DETAILS_COL_BOUNDS.mtime[1]);
-          const maxDelta = Math.min(DETAILS_COL_BOUNDS.size[1] - startCols.size, startCols.mtime - DETAILS_COL_BOUNDS.mtime[0]);
-          const delta = Math.max(minDelta, Math.min(maxDelta, dx));
-          store.setDetailsColWidths({
-            ...startCols,
-            size: startCols.size + delta,
-            mtime: startCols.mtime - delta,
-          });
+          const [size, mtime] = resizeAdjacentCols(
+            startCols.size,
+            startCols.mtime,
+            DETAILS_COL_BOUNDS.size,
+            DETAILS_COL_BOUNDS.mtime,
+            dx,
+          );
+          store.setDetailsColWidths({ ...startCols, size, mtime });
         }
       },
       () => setResizingCol(null),
@@ -521,7 +564,7 @@ export function DirectoryPane({
         )}
         {state.viewMode === "details" ? (
           <div
-            className="wb-details-table"
+            className="wb-details-grid"
             style={{
               minWidth: detailsMinWidth,
               ["--wb-details-cols" as string]: detailsGridCols,
@@ -532,49 +575,34 @@ export function DirectoryPane({
                 <button type="button" className="wb-sort-btn" data-sort-col="name" onClick={() => store.setSort("name")}>
                   Name {renderSortIcon("name")}
                 </button>
-                <div
-                  className="wb-col-resizer"
-                  data-testid="col-resize-name"
-                  data-resizing={resizingCol === "name" ? "true" : undefined}
+                <ColumnResizer
+                  col="name"
                   title="Drag to resize Name / Kind columns (double-click to reset)"
+                  resizing={resizingCol === "name"}
                   onMouseDown={(e) => startColumnResize("name", e)}
-                  onClick={(e) => e.stopPropagation()}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    store.resetDetailsColWidths();
-                  }}
+                  onReset={() => store.resetDetailsColWidths()}
                 />
               </div>
               <div className="wb-details-col" style={{ padding: "0 8px" }}>
                 <span>Kind</span>
-                <div
-                  className="wb-col-resizer"
-                  data-testid="col-resize-kind"
-                  data-resizing={resizingCol === "kind" ? "true" : undefined}
+                <ColumnResizer
+                  col="kind"
                   title="Drag to resize Kind / Size columns (double-click to reset)"
+                  resizing={resizingCol === "kind"}
                   onMouseDown={(e) => startColumnResize("kind", e)}
-                  onClick={(e) => e.stopPropagation()}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    store.resetDetailsColWidths();
-                  }}
+                  onReset={() => store.resetDetailsColWidths()}
                 />
               </div>
               <div className="wb-details-col" style={{ justifyContent: "flex-end", padding: "0 8px" }}>
                 <button type="button" className="wb-sort-btn" data-sort-col="size" onClick={() => store.setSort("size")}>
                   Size {renderSortIcon("size")}
                 </button>
-                <div
-                  className="wb-col-resizer"
-                  data-testid="col-resize-size"
-                  data-resizing={resizingCol === "size" ? "true" : undefined}
+                <ColumnResizer
+                  col="size"
                   title="Drag to resize Size / Modified columns (double-click to reset)"
+                  resizing={resizingCol === "size"}
                   onMouseDown={(e) => startColumnResize("size", e)}
-                  onClick={(e) => e.stopPropagation()}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    store.resetDetailsColWidths();
-                  }}
+                  onReset={() => store.resetDetailsColWidths()}
                 />
               </div>
               <div className="wb-details-col" style={{ justifyContent: "flex-end", paddingLeft: 8 }}>

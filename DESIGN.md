@@ -48,7 +48,7 @@
 | **Tier 1 Toolbar** | `40px` fixed height | Full viewport width, `padding: 0 12px`, `gap: 10px` | Always visible | — |
 | **Tier 2 Action Bar** | `36px` fixed height | Full viewport width, `padding: 0 12px`, `gap: 8px` | Always visible | — |
 | **Sidebar** | `204px` width | User-resizable `160px–340px` (`4px` drag handle) | `Ctrl+B` or Tier 2 `Sidebar` button | `dufs_sidebar_open`, `dufs_sidebar_width` |
-| **Directory Pane** | `flex: 1` (`min-width: 0`) | Absorbs remaining viewport width | Never collapsed | `dufs_view_mode`, `dufs_sort` |
+| **Directory Pane** | `flex: 1` (`min-width: 0`) | Absorbs remaining viewport width; **Details** columns resizable via header dividers (double-click resets) | Never collapsed | `dufs_view_mode`, `dufs_sort`, `dufs_details_cols` |
 | **Inspector** | `320px` width | User-resizable `280px–640px` (`4px` drag handle) | `Alt+I` / `Ctrl+I` or Tier 2 `Inspector` button | `dufs_inspector_open`, `dufs_inspector_width` |
 | **Status Strip** | `26px` fixed height | Full viewport width, `padding: 0 12px` | Always visible | — |
 | **Responsive (< 960px)** | Stacked/overlay rails | **Sidebar** and **Inspector** collapse by default below `960px` and open as slide-over drawers so **Directory Pane** retains full width | Auto-collapse below `960px` | — |
@@ -126,7 +126,7 @@ Themes follow OS `prefers-color-scheme` on first visit and persist explicit over
 ### 5.3 Directory Pane (`Details` & `Icons`)
 
 - **Details View (`Alt+1`, default):**
-  - Virtualized table (`tableLayout: fixed` on desktop) with sticky `30px` header (`Name`, `Kind` `96px`, `Size` `108px` right-aligned, `Modified` `146px` right-aligned). Clicking sortable headers toggles ascending/descending sort while keeping folders grouped above files.
+  - Virtualized view with sticky `30px` header (`Name` flexible `minmax(220px, 1fr)`, `Kind` `96px`, `Size` `108px` right-aligned, `Modified` `146px` right-aligned by default). Header dividers support dragging to resize columns (persisted in `dufs_details_cols`) and double-click to reset. Clicking sortable headers toggles ascending/descending sort while keeping folders grouped above files.
   - `32px` row height, `1px solid var(--border-subtle)` bottom border.
   - **Entry** name cell renders `15px` semantic icon (with symlink badge for `SymlinkDir`/`SymlinkFile`) + `<a href={entryUrl}>` label (middle-click / `Ctrl+Click` opens native browser tab; left-click selects) + ellipsized `→ target` indicator for symlinks.
 - **Icons View (`Alt+2`):**
@@ -156,7 +156,7 @@ All three **Inspector** states share one consistent vertical order (`Header` →
 
 - **Quick Look (`Spacebar` or double-click file):**
   - Backdrop `rgba(0, 0, 0, 0.58)`; modal `width: min(980px, 92vw)`, `height: min(660px, 84vh)`, `border-radius: 8px`, `box-shadow: var(--shadow-modal)`.
-  - `40px` modal header: **Entry** icon, filename, position badge (`(4 of 9)` or `(2 of 5 selected)`), keyboard cues (`↑ ↓ step · E edit · Space close`), and close `X` button.
+  - `40px` modal header: **Entry** icon, filename, position badge (`(4 of 9)` or `(2 of 5 selected)`), keyboard cues (`↑ ↓ step · E edit · Space close`), a Maximize/Restore toggle (`100vw × 100vh` when maximized), and close `X` button.
   - Body renders `InspectorBody` with `inQuickLook={true}` (**no** metadata stats table and **no** duplicate `Quick Look` button inside the modal), preserving a slim top **Mini-Toolbar** (`Edit`, `Download`, `Head 64 KB` / `Tail 64 KB`, `Formatted` / `Raw`) and full-height (`flex: 1`, `--bg-surface`) **Visual Preview Stage**.
 - **Editor (`<EditorSurface />`):**
   - Replaces **Quick Look** body when `E` or *Edit* is pressed (or via `?edit` deep link).
