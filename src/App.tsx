@@ -601,11 +601,19 @@ export function App({ store }: { store: WorkbenchStore }) {
     [store],
   );
 
-  const handleCopySignedLink = useCallback(
-    async (entry: Entry) => {
-      const curDir = store.getState().directory.href;
+  const copyUrlToClipboard = useCallback(
+    async (relUrl: string) => {
+      const url = new URL(relUrl, window.location.origin).href;
+      await copyTextToClipboard(url);
+      showNotice("Copied URL", url);
+    },
+    [showNotice],
+  );
+
+  const copySignedLink = useCallback(
+    async (mint: () => Promise<string>) => {
       try {
-        const signed = await mintSignedEntryLink(store.client, curDir, entry);
+        const signed = await mint();
         await copyTextToClipboard(signed);
         showNotice("Copied signed link", signed);
       } catch (err) {
@@ -613,6 +621,23 @@ export function App({ store }: { store: WorkbenchStore }) {
       }
     },
     [showNotice, store],
+  );
+
+  const handleCopySignedLink = useCallback(
+    async (entry: Entry) => {
+      const curDir = store.getState().directory.href;
+      await copySignedLink(() => mintSignedEntryLink(store.client, curDir, entry));
+    },
+    [copySignedLink, store],
+  );
+
+  const downloadDirArchive = useCallback(
+    (dirPath: string) => {
+      const name = dirPath === "/" ? "archive" : dirPath.split("/").pop() || "archive";
+      const zipUrl = `${store.client.dirUrl(dirPath)}?zip`;
+      triggerNativeDownloads([{ url: zipUrl, filename: `${name}.zip`, isDir: true }]);
+    },
+    [store],
   );
 
   const openDirContextMenu = useCallback((e: React.MouseEvent, dirPath: string) => {
@@ -632,26 +657,14 @@ export function App({ store }: { store: WorkbenchStore }) {
           case "open":
             void store.navigateTo(dirPath);
             break;
-          case "download": {
-            const name = dirPath === "/" ? "archive" : dirPath.split("/").pop() || "archive";
-            const zipUrl = `${store.client.dirUrl(dirPath)}?zip`;
-            triggerNativeDownloads([{ url: zipUrl, filename: `${name}.zip`, isDir: true }]);
+          case "download":
+            downloadDirArchive(dirPath);
             break;
-          }
-          case "copy-url": {
-            const url = new URL(store.client.dirUrl(dirPath), window.location.origin).href;
-            await copyTextToClipboard(url);
-            showNotice("Copied URL", url);
+          case "copy-url":
+            await copyUrlToClipboard(store.client.dirUrl(dirPath));
             break;
-          }
           case "copy-signed-link":
-            try {
-              const signed = await mintSignedDirLink(store.client, dirPath);
-              await copyTextToClipboard(signed);
-              showNotice("Copied signed link", signed);
-            } catch (err) {
-              store.setErrorBanner(formatDufsErrorMessage(err));
-            }
+            await copySignedLink(() => mintSignedDirLink(store.client, dirPath));
             break;
           case "pin":
             if (dirPath !== "/") store.togglePin(dirPath);
@@ -681,20 +694,14 @@ export function App({ store }: { store: WorkbenchStore }) {
           break;
         case "download":
           if (entries.length === 0) {
-            const zipUrl = `${store.client.dirUrl(cur.directory.href)}?zip`;
-            triggerNativeDownloads([{ url: zipUrl, filename: "archive.zip", isDir: true }]);
+            downloadDirArchive(cur.directory.href);
           } else {
             requestDownloads(entries);
           }
           break;
         case "copy-url":
           if (single) {
-            const url = new URL(
-              store.client.entryUrl(cur.directory.href, single.name, isDirEntry(single)),
-              window.location.origin,
-            ).href;
-            await copyTextToClipboard(url);
-            showNotice("Copied URL", url);
+            await copyUrlToClipboard(store.client.entryUrl(cur.directory.href, single.name, isDirEntry(single)));
           }
           break;
         case "copy-signed-link":
@@ -746,6 +753,9 @@ export function App({ store }: { store: WorkbenchStore }) {
     },
     [
       contextMenu,
+      copySignedLink,
+      copyUrlToClipboard,
+      downloadDirArchive,
       handleCopySignedLink,
       handlePaste,
       openEntry,

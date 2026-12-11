@@ -1,25 +1,33 @@
 import { DufsClient, isDirEntry, joinDirAndName, type Entry } from "../api/dufsClient";
 
+function formatSignedUrl(
+  relUrl: string,
+  isDir: boolean,
+  token: string,
+  origin: string = typeof window !== "undefined" ? window.location.origin : "",
+): string {
+  const query = isDir ? `?zip&token=${encodeURIComponent(token)}` : `?token=${encodeURIComponent(token)}`;
+  return `${origin}${relUrl}${query}`;
+}
+
 export function buildSignedEntryUrl(
   client: DufsClient,
   dirHref: string,
   entry: Pick<Entry, "path_type" | "name">,
   token: string,
-  origin: string = typeof window !== "undefined" ? window.location.origin : "",
+  origin?: string,
 ): string {
   const isDir = isDirEntry(entry);
-  const relUrl = client.entryUrl(dirHref, entry.name, isDir);
-  const query = isDir ? `?zip&token=${encodeURIComponent(token)}` : `?token=${encodeURIComponent(token)}`;
-  return `${origin}${relUrl}${query}`;
+  return formatSignedUrl(client.entryUrl(dirHref, entry.name, isDir), isDir, token, origin);
 }
 
 export async function mintSignedDirLink(
   client: DufsClient,
   dirPath: string,
-  origin: string = typeof window !== "undefined" ? window.location.origin : "",
+  origin?: string,
 ): Promise<string> {
   const token = await client.mintShareToken(dirPath, true);
-  return `${origin}${client.dirUrl(dirPath)}?zip&token=${encodeURIComponent(token)}`;
+  return formatSignedUrl(client.dirUrl(dirPath), true, token, origin);
 }
 
 export async function mintSignedEntryLink(

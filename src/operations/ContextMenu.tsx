@@ -47,6 +47,17 @@ export interface BuildDirectoryContextMenuOptions {
   pinnedDirs: readonly string[];
 }
 
+const ARCHIVE_DISABLED_REASON = "Archive (.zip) downloads are disabled";
+
+function buildCopySignedLinkItem(disabled: boolean): ContextMenuItem {
+  return {
+    id: "copy-signed-link",
+    label: "Copy Signed Link",
+    disabled,
+    reason: disabled ? ARCHIVE_DISABLED_REASON : undefined,
+  };
+}
+
 export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOptions): ContextMenuItem[] {
   const { dirPath, directory, pinnedDirs } = opts;
   const isRoot = dirPath === "/";
@@ -62,7 +73,7 @@ export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOp
       id: "download",
       label: "Download .zip",
       disabled: !directory.allow_archive,
-      reason: directory.allow_archive ? undefined : "Archive (.zip) downloads are disabled",
+      reason: directory.allow_archive ? undefined : ARCHIVE_DISABLED_REASON,
       dividerBefore: true,
     },
     {
@@ -73,12 +84,7 @@ export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOp
   ];
 
   if (directory.auth && directory.user) {
-    items.push({
-      id: "copy-signed-link",
-      label: "Copy Signed Link",
-      disabled: !directory.allow_archive,
-      reason: directory.allow_archive ? undefined : "Archive (.zip) downloads are disabled",
-    });
+    items.push(buildCopySignedLinkItem(!directory.allow_archive));
   }
 
   items.push(
@@ -207,7 +213,7 @@ export function buildContextMenuItems(opts: BuildContextMenuOptions): ContextMen
       id: "download",
       label: isDir ? "Download .zip" : "Download",
       disabled: isDir && !directory.allow_archive,
-      reason: isDir && !directory.allow_archive ? "Archive (.zip) downloads are disabled" : undefined,
+      reason: isDir && !directory.allow_archive ? ARCHIVE_DISABLED_REASON : undefined,
       dividerBefore: true,
     });
 
@@ -218,13 +224,7 @@ export function buildContextMenuItems(opts: BuildContextMenuOptions): ContextMen
     });
 
     if (directory.auth && directory.user) {
-      const signedDisabled = isDir && !directory.allow_archive;
-      items.push({
-        id: "copy-signed-link",
-        label: "Copy Signed Link",
-        disabled: signedDisabled,
-        reason: signedDisabled ? "Archive (.zip) downloads are disabled" : undefined,
-      });
+      items.push(buildCopySignedLinkItem(isDir && !directory.allow_archive));
     }
 
     if (!isDir) {
