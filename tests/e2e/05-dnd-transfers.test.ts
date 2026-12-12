@@ -86,6 +86,26 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       await chrome.clickSelector('[data-testid="auth-login-btn"]');
       await chrome.waitForSelector('[data-testid="auth-user-badge"]');
 
+      const readDragStart = (selector: string) =>
+        chrome.evalJs<{
+          downloadUrl: string;
+          uriList: string;
+          mozUrl: string;
+          plainText: string;
+          internal: string;
+        }>(`(() => {
+          const row = document.querySelector(${JSON.stringify(selector)});
+          const dt = new DataTransfer();
+          row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+          return {
+            downloadUrl: dt.getData('DownloadURL'),
+            uriList: dt.getData('text/uri-list'),
+            mozUrl: dt.getData('text/x-moz-url'),
+            plainText: dt.getData('text/plain'),
+            internal: dt.getData('application/x-dufs-entries'),
+          };
+        })()`);
+
       // Select colon-containing file -> wait for debounced ?tokengen request
       chrome.clearRequests();
       await chrome.clickSelector('[data-entry-name="report:v2.txt"]');
@@ -94,24 +114,7 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       );
       await new Promise((r) => setTimeout(r, 80));
 
-      const singleDrag = await chrome.evalJs<{
-        downloadUrl: string;
-        uriList: string;
-        mozUrl: string;
-        plainText: string;
-        internal: string;
-      }>(`(() => {
-        const row = document.querySelector('[data-entry-name="report:v2.txt"]');
-        const dt = new DataTransfer();
-        row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        return {
-          downloadUrl: dt.getData('DownloadURL'),
-          uriList: dt.getData('text/uri-list'),
-          mozUrl: dt.getData('text/x-moz-url'),
-          plainText: dt.getData('text/plain'),
-          internal: dt.getData('application/x-dufs-entries'),
-        };
-      })()`);
+      const singleDrag = await readDragStart('[data-entry-name="report:v2.txt"]');
 
       expect(singleDrag.downloadUrl.startsWith("text/plain:report_v2.txt:http://")).toBe(true);
       expect(singleDrag.downloadUrl).toContain("?token=");
@@ -125,30 +128,20 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       expect(anonFetch.status).toBe(200);
       expect(await anonFetch.text()).toBe("colon-safe signed payload\n");
 
-      // Multi-select -> pre-mints second file and joins newline-separated URLs in text/uri-list
+      // Multi-select -> pre-mints second file and joins newline-separated URLs in text/uri-list + pairs in text/x-moz-url
       chrome.clearRequests();
       await chrome.clickSelector('[data-entry-name="notes.txt"]', { modifiers: 2 });
       await chrome.waitFor(async () => chrome.requests.some((r) => r.url.includes("notes.txt?tokengen")));
       await new Promise((r) => setTimeout(r, 80));
 
-      const multiDrag = await chrome.evalJs<{ downloadUrl: string; uriList: string; mozUrl: string; plainText: string }>(`(() => {
-        const row = document.querySelector('[data-entry-name="notes.txt"]');
-        const dt = new DataTransfer();
-        row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        return {
-          downloadUrl: dt.getData('DownloadURL'),
-          uriList: dt.getData('text/uri-list'),
-          mozUrl: dt.getData('text/x-moz-url'),
-          plainText: dt.getData('text/plain'),
-        };
-      })()`);
+      const multiDrag = await readDragStart('[data-entry-name="notes.txt"]');
 
       expect(multiDrag.downloadUrl).toBe("");
-      expect(multiDrag.mozUrl).toBe("");
       const lines = multiDrag.uriList.split("\n");
       expect(lines.length).toBe(2);
       expect(lines.every((u) => u.includes("?token="))).toBe(true);
       expect(multiDrag.plainText).toBe(multiDrag.uriList);
+      expect(multiDrag.mozUrl).toBe(`${lines[0]}\nreport:v2.txt\n${lines[1]}\nnotes.txt`);
 
       // Single folder drag with allow_archive -> ?zip&token=
       chrome.clearRequests();
@@ -156,17 +149,10 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       await chrome.waitFor(async () => chrome.requests.some((r) => r.url.includes("archive-dir/?tokengen")));
       await new Promise((r) => setTimeout(r, 80));
 
-      const dirDrag = await chrome.evalJs<{ downloadUrl: string; uriList: string }>(`(() => {
-        const row = document.querySelector('[data-entry-name="archive-dir"]');
-        const dt = new DataTransfer();
-        row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        return {
-          downloadUrl: dt.getData('DownloadURL'),
-          uriList: dt.getData('text/uri-list'),
-        };
-      })()`);
+      const dirDrag = await readDragStart('[data-entry-name="archive-dir"]');
       expect(dirDrag.downloadUrl.startsWith("application/zip:archive-dir.zip:http://")).toBe(true);
       expect(dirDrag.downloadUrl).toContain("?zip&token=");
+      expect(dirDrag.mozUrl).toBe(`${dirDrag.uriList}\narchive-dir.zip`);
 
       expect(chrome.exceptions).toEqual([]);
     } finally {

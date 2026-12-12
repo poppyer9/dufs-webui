@@ -31,7 +31,6 @@ export interface DragOutPayloads {
   internalJson: string;
   uriList: string;
   mozUrl: string | null;
-  plainText: string;
   downloadUrl: string | null;
 }
 
@@ -102,6 +101,12 @@ export function buildEntryDownloadUrl(opts: {
   return `${opts.origin}${relUrl}${isDir ? "?zip" : ""}`;
 }
 
+function resolveDownloadFileName(entry: Pick<Entry, "path_type" | "name">): { baseName: string; fileName: string } {
+  const isDir = isDirEntry(entry);
+  const baseName = splitParentAndName(entry.name).name || entry.name;
+  return { baseName, fileName: isDir ? `${baseName}.zip` : baseName };
+}
+
 export function buildDragOutData(opts: {
   client: DufsClient;
   origin: string;
@@ -118,6 +123,7 @@ export function buildDragOutData(opts: {
   const internalJson = JSON.stringify(payload);
 
   const urls: string[] = [];
+  const mozPairs: string[] = [];
   for (const entry of opts.entries) {
     const url = buildEntryDownloadUrl({
       client: opts.client,
@@ -127,31 +133,27 @@ export function buildDragOutData(opts: {
       allowArchive: opts.allowArchive,
       tokenCache: opts.tokenCache,
     });
-    if (url) urls.push(url);
+    if (!url) continue;
+    urls.push(url);
+    const { fileName } = resolveDownloadFileName(entry);
+    mozPairs.push(`${url}\n${fileName.replace(/[\r\n]/g, "_")}`);
   }
 
   let downloadUrl: string | null = null;
-  let mozUrl: string | null = null;
   if (opts.entries.length === 1 && urls.length === 1) {
     const single = opts.entries[0];
-    const isDir = isDirEntry(single);
-    const baseName = splitParentAndName(single.name).name || single.name;
-    const rawFileName = isDir ? `${baseName}.zip` : baseName;
+    const { baseName, fileName } = resolveDownloadFileName(single);
     // Chromium splits DownloadURL on the first two ':' delimiters (<mime>:<filename>:<url>)
-    const safeName = rawFileName.replace(/:/g, "_");
-    const mime = isDir ? "application/zip" : guessDownloadMime(baseName);
+    const safeName = fileName.replace(/:/g, "_");
+    const mime = isDirEntry(single) ? "application/zip" : guessDownloadMime(baseName);
     downloadUrl = `${mime}:${safeName}:${urls[0]}`;
-    // Firefox/GTK only exposes external URL drops (e.g. to KDE Dolphin) when text/x-moz-url + text/plain are set
-    const safeTitle = rawFileName.replace(/[\r\n]/g, "_");
-    mozUrl = `${urls[0]}\n${safeTitle}`;
   }
 
-  const uriList = urls.join("\n");
   return {
     internalJson,
-    uriList,
-    mozUrl,
-    plainText: uriList,
+    uriList: urls.join("\n"),
+    // Firefox/GTK only exposes external URL drops (e.g. to KDE Dolphin) when text/x-moz-url + text/plain are set
+    mozUrl: mozPairs.length > 0 ? mozPairs.join("\n") : null,
     downloadUrl,
   };
 }
@@ -184,9 +186,7 @@ export function applyEntryDragStart(
   }
   if (data.uriList) {
     e.dataTransfer.setData("text/uri-list", data.uriList);
-  }
-  if (data.plainText) {
-    e.dataTransfer.setData("text/plain", data.plainText);
+    e.dataTransfer.setData("text/plain", data.uriList);
   }
   if (data.downloadUrl) {
     e.dataTransfer.setData("DownloadURL", data.downloadUrl);

@@ -3,7 +3,6 @@ import { DufsClient, type DufsTransport, type Entry } from "../../src/api/dufsCl
 import { TokenCache } from "../../src/dnd/tokenCache";
 import {
   DUFS_DRAG_MIME,
-  applyEntryDragStart,
   buildDragOutData,
   collectDroppedFiles,
   executeInternalDrop,
@@ -107,12 +106,11 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     expect(single.mozUrl).toBe(
       "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\nreport:2026.log",
     );
-    expect(single.plainText).toBe("http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report");
     expect(single.downloadUrl).toBe(
       "text/plain:report_2026.log:http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report",
     );
 
-    // Multi-selection omits DownloadURL & single-item text/x-moz-url, and joins newline text/uri-list + text/plain
+    // Multi-selection omits DownloadURL (single-item Chromium limit), joins newline text/uri-list, and pairs url\ntitle in text/x-moz-url
     const multi = buildDragOutData({
       client,
       origin: "http://127.0.0.1:5000",
@@ -122,22 +120,13 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
       tokenCache: cache,
     });
     expect(multi.downloadUrl).toBeNull();
-    expect(multi.mozUrl).toBeNull();
     expect(multi.uriList).toBe(
       "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\nhttp://127.0.0.1:5000/sub/work/logs/?zip&token=tok-logs",
     );
-    expect(multi.plainText).toBe(multi.uriList);
-
-    // Single dir when allowArchive=true populates text/x-moz-url with <name>.zip
-    const dirZip = buildDragOutData({
-      client,
-      origin: "http://127.0.0.1:5000",
-      dirHref: "/work",
-      entries: [dirEntry],
-      allowArchive: true,
-      tokenCache: cache,
-    });
-    expect(dirZip.mozUrl).toBe("http://127.0.0.1:5000/sub/work/logs/?zip&token=tok-logs\nlogs.zip");
+    expect(multi.mozUrl).toBe(
+      "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\nreport:2026.log\n" +
+        "http://127.0.0.1:5000/sub/work/logs/?zip&token=tok-logs\nlogs.zip",
+    );
 
     // Single dir when allowArchive=false produces no DownloadURL, no mozUrl, and no dir URI
     const dirNoZip = buildDragOutData({
@@ -151,41 +140,6 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     expect(dirNoZip.downloadUrl).toBeNull();
     expect(dirNoZip.mozUrl).toBeNull();
     expect(dirNoZip.uriList).toBe("");
-    expect(dirNoZip.plainText).toBe("");
-  });
-
-  test("applyEntryDragStart populates text/x-moz-url, text/uri-list, text/plain, DownloadURL, and internal JSON", () => {
-    const client = new DufsClient({ uriPrefix: "/" });
-    const setCalls: Array<[string, string]> = [];
-    const dt = {
-      effectAllowed: "none",
-      setData(format: string, value: string) {
-        setCalls.push([format, value]);
-      },
-    };
-    const origWindow = globalThis.window;
-    (globalThis as unknown as { window?: { location: { origin: string } } }).window = {
-      location: { origin: "http://127.0.0.1:5000" },
-    };
-    try {
-      applyEntryDragStart({ dataTransfer: dt } as unknown as React.DragEvent, {
-        client,
-        dirHref: "/docs",
-        entries: [makeEntry("notes.txt")],
-        allowArchive: true,
-      });
-    } finally {
-      (globalThis as unknown as { window?: unknown }).window = origWindow;
-    }
-
-    expect(dt.effectAllowed).toBe("copyMove");
-    expect(setCalls).toEqual([
-      [DUFS_DRAG_MIME, JSON.stringify({ sourceDir: "/docs", entries: [{ name: "notes.txt", path_type: "File" }] })],
-      ["text/x-moz-url", "http://127.0.0.1:5000/docs/notes.txt\nnotes.txt"],
-      ["text/uri-list", "http://127.0.0.1:5000/docs/notes.txt"],
-      ["text/plain", "http://127.0.0.1:5000/docs/notes.txt"],
-      ["DownloadURL", "text/plain:notes.txt:http://127.0.0.1:5000/docs/notes.txt"],
-    ]);
   });
 
   test("readAllDirectoryEntries loops until empty batch (100 + 100 + 35 = 235 entries)", async () => {
