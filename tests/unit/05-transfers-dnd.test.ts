@@ -105,7 +105,7 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
       sourceDir: "/work",
       entries: [{ name: "report:2026.log", path_type: "File" }],
     });
-    expect(single.uriList).toBe("http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report");
+    expect(single.uriList).toBe("http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\r\n");
     expect(single.mozUrl).toBe(
       "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\nreport:2026.log",
     );
@@ -124,7 +124,7 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     });
     expect(multi.downloadUrl).toBeNull();
     expect(multi.uriList).toBe(
-      "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\r\nhttp://127.0.0.1:5000/sub/work/logs/?zip&token=tok-logs",
+      "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\r\nhttp://127.0.0.1:5000/sub/work/logs/?zip&token=tok-logs\r\n",
     );
     expect(multi.mozUrl).toBe(
       "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\nreport:2026.log\n" +

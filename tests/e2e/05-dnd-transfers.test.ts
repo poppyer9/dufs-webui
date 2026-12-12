@@ -119,12 +119,13 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       expect(singleDrag.downloadUrl.startsWith("text/plain:report_v2.txt:http://")).toBe(true);
       expect(singleDrag.downloadUrl).toContain("?token=");
       expect(singleDrag.uriList).toContain("?token=");
-      expect(singleDrag.mozUrl).toBe(`${singleDrag.uriList}\nreport:v2.txt`);
-      expect(singleDrag.plainText).toBe(singleDrag.uriList);
+      expect(singleDrag.uriList.endsWith("\r\n")).toBe(true);
+      expect(singleDrag.plainText).toBe(singleDrag.uriList.trimEnd());
+      expect(singleDrag.mozUrl).toBe(`${singleDrag.plainText}\nreport:v2.txt`);
       expect(JSON.parse(singleDrag.internal).entries[0].name).toBe("report:v2.txt");
 
       // Fetch pre-minted ?token= URL with zero Authorization header
-      const anonFetch = await fetch(singleDrag.uriList);
+      const anonFetch = await fetch(singleDrag.plainText);
       expect(anonFetch.status).toBe(200);
       expect(await anonFetch.text()).toBe("colon-safe signed payload\n");
 
@@ -137,7 +138,8 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       const multiDrag = await readDragStart('[data-entry-name="notes.txt"]');
 
       expect(multiDrag.downloadUrl).toBe("");
-      const lines = multiDrag.uriList.split("\r\n");
+      expect(multiDrag.uriList.endsWith("\r\n")).toBe(true);
+      const lines = multiDrag.uriList.trimEnd().split("\r\n");
       expect(lines.length).toBe(2);
       expect(lines.every((u) => u.includes("?token="))).toBe(true);
       expect(multiDrag.plainText).toBe(lines.join("\n"));
@@ -152,7 +154,7 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       const dirDrag = await readDragStart('[data-entry-name="archive-dir"]');
       expect(dirDrag.downloadUrl.startsWith("application/zip:archive-dir.zip:http://")).toBe(true);
       expect(dirDrag.downloadUrl).toContain("?zip&token=");
-      expect(dirDrag.mozUrl).toBe(`${dirDrag.uriList}\narchive-dir.zip`);
+      expect(dirDrag.mozUrl).toBe(`${dirDrag.plainText}\narchive-dir.zip`);
 
       expect(chrome.exceptions).toEqual([]);
     } finally {
