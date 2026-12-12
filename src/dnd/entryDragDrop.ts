@@ -30,6 +30,8 @@ export interface DragEntriesPayload {
 export interface DragOutPayloads {
   internalJson: string;
   uriList: string;
+  mozUrl: string | null;
+  plainText: string;
   downloadUrl: string | null;
 }
 
@@ -129,6 +131,7 @@ export function buildDragOutData(opts: {
   }
 
   let downloadUrl: string | null = null;
+  let mozUrl: string | null = null;
   if (opts.entries.length === 1 && urls.length === 1) {
     const single = opts.entries[0];
     const isDir = isDirEntry(single);
@@ -138,11 +141,17 @@ export function buildDragOutData(opts: {
     const safeName = rawFileName.replace(/:/g, "_");
     const mime = isDir ? "application/zip" : guessDownloadMime(baseName);
     downloadUrl = `${mime}:${safeName}:${urls[0]}`;
+    // Firefox/GTK only exposes external URL drops (e.g. to KDE Dolphin) when text/x-moz-url + text/plain are set
+    const safeTitle = rawFileName.replace(/[\r\n]/g, "_");
+    mozUrl = `${urls[0]}\n${safeTitle}`;
   }
 
+  const uriList = urls.join("\n");
   return {
     internalJson,
-    uriList: urls.join("\n"),
+    uriList,
+    mozUrl,
+    plainText: uriList,
     downloadUrl,
   };
 }
@@ -170,8 +179,14 @@ export function applyEntryDragStart(
 
   e.dataTransfer.effectAllowed = "copyMove";
   e.dataTransfer.setData(DUFS_DRAG_MIME, data.internalJson);
+  if (data.mozUrl) {
+    e.dataTransfer.setData("text/x-moz-url", data.mozUrl);
+  }
   if (data.uriList) {
     e.dataTransfer.setData("text/uri-list", data.uriList);
+  }
+  if (data.plainText) {
+    e.dataTransfer.setData("text/plain", data.plainText);
   }
   if (data.downloadUrl) {
     e.dataTransfer.setData("DownloadURL", data.downloadUrl);
