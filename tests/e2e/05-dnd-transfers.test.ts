@@ -88,6 +88,7 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
 
       const readDragStart = (selector: string) =>
         chrome.evalJs<{
+          types: string[];
           downloadUrl: string;
           uriList: string;
           mozUrl: string;
@@ -98,6 +99,7 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
           const dt = new DataTransfer();
           row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
           return {
+            types: Array.from(dt.types),
             downloadUrl: dt.getData('DownloadURL'),
             uriList: dt.getData('text/uri-list'),
             mozUrl: dt.getData('text/x-moz-url'),
@@ -144,6 +146,9 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       expect(lines.every((u) => u.includes("?token="))).toBe(true);
       expect(multiDrag.plainText).toBe(lines.join("\n"));
       expect(multiDrag.mozUrl).toBe(`${lines[0]}\nreport:v2.txt\n${lines[1]}\nnotes.txt`);
+      expect(multiDrag.types.indexOf("text/x-moz-url")).toBeLessThan(
+        multiDrag.types.indexOf("application/x-dufs-entries"),
+      );
 
       // Single folder drag with allow_archive -> ?zip&token=
       chrome.clearRequests();

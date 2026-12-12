@@ -3,6 +3,7 @@ import { DufsClient, type DufsTransport, type Entry } from "../../src/api/dufsCl
 import { TokenCache } from "../../src/dnd/tokenCache";
 import {
   DUFS_DRAG_MIME,
+  applyEntryDragStart,
   buildDragOutData,
   collectDroppedFiles,
   executeInternalDrop,
@@ -143,6 +144,29 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     expect(dirNoZip.downloadUrl).toBeNull();
     expect(dirNoZip.mozUrl).toBeNull();
     expect(dirNoZip.uriList).toBe("");
+  });
+
+  test("applyEntryDragStart registers URL MIME types before custom application/x-dufs-entries for Firefox Wayland multi-file drag-out", () => {
+    const client = new DufsClient({
+      uriPrefix: "/",
+      transport: { async request() { return new Response("", { status: 200 }); } },
+    });
+    const order: string[] = [];
+    const dt = {
+      effectAllowed: "",
+      setData(type: string) {
+        order.push(type);
+      },
+    };
+    applyEntryDragStart({ dataTransfer: dt } as unknown as React.DragEvent, {
+      client,
+      dirHref: "/work",
+      entries: [makeEntry("a.txt"), makeEntry("b.txt")],
+      allowArchive: true,
+    });
+
+    expect(dt.effectAllowed).toBe("copyMove");
+    expect(order).toEqual(["text/x-moz-url", "text/uri-list", "text/plain", DUFS_DRAG_MIME]);
   });
 
   test("readAllDirectoryEntries loops until empty batch (100 + 100 + 35 = 235 entries)", async () => {

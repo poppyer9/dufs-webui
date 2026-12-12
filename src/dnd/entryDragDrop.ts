@@ -181,7 +181,8 @@ export function applyEntryDragStart(
   });
 
   e.dataTransfer.effectAllowed = "copyMove";
-  e.dataTransfer.setData(DUFS_DRAG_MIME, data.internalJson);
+  // Register URL MIME types before custom application/x-dufs-entries: on Firefox Wayland + KDE Dolphin,
+  // setting custom clipdata before text/x-moz-url collapses multi-file drops to only the first file.
   if (data.mozUrl) {
     e.dataTransfer.setData("text/x-moz-url", data.mozUrl);
   }
@@ -192,6 +193,7 @@ export function applyEntryDragStart(
   if (data.downloadUrl) {
     e.dataTransfer.setData("DownloadURL", data.downloadUrl);
   }
+  e.dataTransfer.setData(DUFS_DRAG_MIME, data.internalJson);
 }
 
 export function hasInternalDragType(dataTransfer: Pick<DataTransfer, "types"> | null | undefined): boolean {
