@@ -151,7 +151,8 @@ export function buildDragOutData(opts: {
 
   return {
     internalJson,
-    uriList: urls.join("\n"),
+    // RFC 2483 specifies CRLF line breaks for text/uri-list
+    uriList: urls.join("\r\n"),
     // Firefox/GTK only exposes external URL drops (e.g. to KDE Dolphin) when text/x-moz-url + text/plain are set
     mozUrl: mozPairs.length > 0 ? mozPairs.join("\n") : null,
     downloadUrl,
@@ -186,7 +187,7 @@ export function applyEntryDragStart(
   }
   if (data.uriList) {
     e.dataTransfer.setData("text/uri-list", data.uriList);
-    e.dataTransfer.setData("text/plain", data.uriList);
+    e.dataTransfer.setData("text/plain", data.uriList.replace(/\r\n/g, "\n"));
   }
   if (data.downloadUrl) {
     e.dataTransfer.setData("DownloadURL", data.downloadUrl);

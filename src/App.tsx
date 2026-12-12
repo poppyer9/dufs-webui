@@ -81,6 +81,7 @@ import {
   TransferDrawer,
   TransferStatusPill,
   formatTransferSummaryText,
+  shouldAutoCollapseTransferDrawer,
 } from "./transfers/TransferDrawer";
 import { TransferQueue } from "./transfers/transferQueue";
 import { prepareUploadPlan, type UploadFileInput } from "./transfers/uploadPlan";
@@ -137,6 +138,7 @@ export function App({ store }: { store: WorkbenchStore }) {
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settledTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const prevAuthUserRef = useRef<string | null>(state.directory.user);
+  const autoCollapseOnSettleRef = useRef(false);
 
   const tokenCache = useMemo(() => new TokenCache(store.client), [store]);
   const transferQueue = useMemo(
@@ -203,7 +205,7 @@ export function App({ store }: { store: WorkbenchStore }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [transferSnapshot.activeAndQueuedCount]);
 
-  // Sync transferSummary extension slot in WorkbenchStore & clear drag-intent badge on dragend
+  // Sync transferSummary extension slot in WorkbenchStore & auto-collapse TransferDrawer when a batch settles cleanly
   useEffect(() => {
     const text = formatTransferSummaryText(transferSnapshot);
     const activeCount = transferSnapshot.activeAndQueuedCount;
@@ -211,6 +213,17 @@ export function App({ store }: { store: WorkbenchStore }) {
     const next = text ? { activeCount, text } : null;
     if ((prev?.activeCount ?? -1) !== (next?.activeCount ?? -1) || (prev?.text ?? null) !== (next?.text ?? null)) {
       store.setTransferSummary(next);
+    }
+
+    if (activeCount > 0) {
+      autoCollapseOnSettleRef.current = true;
+      return;
+    }
+    if (autoCollapseOnSettleRef.current) {
+      autoCollapseOnSettleRef.current = false;
+      if (shouldAutoCollapseTransferDrawer(transferSnapshot)) {
+        setTransferDrawerCollapsed(true);
+      }
     }
   }, [store, transferSnapshot]);
 
@@ -438,6 +451,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           }
         }
         if (plan.files.length > 0) {
+          autoCollapseOnSettleRef.current = true;
           setTransferDrawerCollapsed(false);
           transferQueue.enqueue(
             plan.files.map((item) => ({

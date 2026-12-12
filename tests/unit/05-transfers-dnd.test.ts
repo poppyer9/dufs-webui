@@ -8,7 +8,10 @@ import {
   executeInternalDrop,
   readAllDirectoryEntries,
 } from "../../src/dnd/entryDragDrop";
-import { SpeedMeter, TransferQueue, type TransferTransport } from "../../src/transfers/transferQueue";
+import {
+  shouldAutoCollapseTransferDrawer,
+} from "../../src/transfers/TransferDrawer";
+import { SpeedMeter, TransferQueue, type TransferQueueSnapshot, type TransferTransport } from "../../src/transfers/transferQueue";
 import { prepareUploadPlan } from "../../src/transfers/uploadPlan";
 
 function makeEntry(name: string, pathType: Entry["path_type"] = "File", size = 128): Entry {
@@ -121,7 +124,7 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     });
     expect(multi.downloadUrl).toBeNull();
     expect(multi.uriList).toBe(
-      "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\nhttp://127.0.0.1:5000/sub/work/logs/?zip&token=tok-logs",
+      "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\r\nhttp://127.0.0.1:5000/sub/work/logs/?zip&token=tok-logs",
     );
     expect(multi.mozUrl).toBe(
       "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\nreport:2026.log\n" +
@@ -495,6 +498,41 @@ describe("Ticket 05 Slice 3: TransferQueue resumable HEAD+PATCH, concurrency 2, 
       resolveConflict: async () => ({ action: "overwrite", applyToAll: false }),
     });
     expect(requests.some((r) => r.method === "DELETE" && r.url === "/dest/dup.txt")).toBe(true);
+  });
+
+  test("shouldAutoCollapseTransferDrawer collapses only when all items finish without errors or pauses", () => {
+    const item = (status: TransferQueueSnapshot["items"][number]["status"]) => ({
+      id: `tx-${status}`,
+      name: "a.bin",
+      relativePath: "a.bin",
+      destDir: "/",
+      url: "/a.bin",
+      status,
+      totalBytes: 10,
+      uploadedBytes: status === "completed" ? 10 : 5,
+      uploadOffset: 0,
+      speedBytesPerSec: 0,
+      etaSeconds: null,
+      error: status === "failed" ? "boom" : null,
+    });
+    const snap = (statuses: Array<TransferQueueSnapshot["items"][number]["status"]>): TransferQueueSnapshot => ({
+      items: statuses.map(item),
+      activeCount: statuses.filter((s) => s === "uploading").length,
+      queuedCount: statuses.filter((s) => s === "queued").length,
+      activeAndQueuedCount: statuses.filter((s) => s === "uploading" || s === "queued").length,
+      completedCount: statuses.filter((s) => s === "completed").length,
+      failedCount: statuses.filter((s) => s === "failed").length,
+      totalSpeedBytesPerSec: 0,
+      overallEtaSeconds: null,
+    });
+
+    expect(shouldAutoCollapseTransferDrawer(snap([]))).toBe(false);
+    expect(shouldAutoCollapseTransferDrawer(snap(["uploading"]))).toBe(false);
+    expect(shouldAutoCollapseTransferDrawer(snap(["completed", "queued"]))).toBe(false);
+    expect(shouldAutoCollapseTransferDrawer(snap(["completed", "failed"]))).toBe(false);
+    expect(shouldAutoCollapseTransferDrawer(snap(["completed", "paused"]))).toBe(false);
+    expect(shouldAutoCollapseTransferDrawer(snap(["completed", "completed"]))).toBe(true);
+    expect(shouldAutoCollapseTransferDrawer(snap(["completed", "cancelled"]))).toBe(true);
   });
 });
 

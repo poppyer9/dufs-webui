@@ -29,6 +29,12 @@ function renderStatusBadge(item: TransferItemSnapshot) {
   }
 }
 
+export function shouldAutoCollapseTransferDrawer(snapshot: TransferQueueSnapshot): boolean {
+  if (snapshot.items.length === 0) return false;
+  if (snapshot.activeAndQueuedCount > 0 || snapshot.failedCount > 0) return false;
+  return !snapshot.items.some((it) => it.status === "paused");
+}
+
 export function formatTransferSummaryText(snapshot: TransferQueueSnapshot): string | null {
   if (snapshot.items.length === 0) return null;
   const total = snapshot.items.length;

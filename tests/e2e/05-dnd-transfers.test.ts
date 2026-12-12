@@ -137,10 +137,10 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       const multiDrag = await readDragStart('[data-entry-name="notes.txt"]');
 
       expect(multiDrag.downloadUrl).toBe("");
-      const lines = multiDrag.uriList.split("\n");
+      const lines = multiDrag.uriList.split("\r\n");
       expect(lines.length).toBe(2);
       expect(lines.every((u) => u.includes("?token="))).toBe(true);
-      expect(multiDrag.plainText).toBe(multiDrag.uriList);
+      expect(multiDrag.plainText).toBe(lines.join("\n"));
       expect(multiDrag.mozUrl).toBe(`${lines[0]}\nreport:v2.txt\n${lines[1]}\nnotes.txt`);
 
       // Single folder drag with allow_archive -> ?zip&token=
@@ -244,18 +244,15 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
     await chrome.cdp.send("Input.dispatchDragEvent", { type: "dragOver", x: dropX, y: dropY, data: dragData });
     await chrome.cdp.send("Input.dispatchDragEvent", { type: "drop", x: dropX, y: dropY, data: dragData });
 
-    await chrome.waitForSelector('[data-testid="transfer-drawer"]');
-    // Navigate into /inbox while Transfer Drawer remains mounted across SPA transition
+    await chrome.waitForSelector('[data-testid="transfer-status-pill"]');
+    // Navigate into /inbox while TransferQueue survives SPA transition and auto-collapses when complete
     await chrome.dblClickSelector('[data-entry-name="inbox"]');
     await chrome.waitFor(() => chrome.evalJs<boolean>(`location.pathname.endsWith("/inbox/")`));
-    await chrome.waitForSelector('[data-testid="transfer-drawer"]');
-
-    await chrome.waitFor(
-      () =>
-        chrome.evalJs<boolean>(
-          `document.querySelectorAll('[data-transfer-status="completed"]').length === 2`,
-        ),
-      8000,
+    await chrome.waitForSelector('[data-testid="transfer-status-pill"][data-collapsed="true"]', 8000);
+    await chrome.waitFor(() =>
+      chrome.evalJs<boolean>(
+        `!document.querySelector('[data-testid="transfer-drawer"]') && (document.querySelector('[data-testid="transfer-status-pill"]')?.textContent ?? "").includes("2 transfers complete")`,
+      ),
     );
 
     expect(fs.readFileSync(path.join(rwDir, "drop-bundle", "top.txt"), "utf8")).toBe("top dropped content\n");
@@ -303,14 +300,18 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
     await chrome.waitForSelector('[data-entry-name="picked.txt"]');
     expect(fs.readFileSync(path.join(rwDir, "drop-bundle", "picked.txt"), "utf8")).toBe("picked via upload button\n");
 
-    // 8. Collapse Transfer Drawer into status strip pill and expand back
+    // 8. Expand auto-collapsed Transfer Drawer via status strip pill, verify completed items, and collapse back
+    await chrome.waitForSelector('[data-testid="transfer-status-pill"][data-collapsed="true"]');
+    await chrome.clickSelector('[data-testid="transfer-status-pill"]');
+    await chrome.waitForSelector('[data-testid="transfer-drawer"]');
+    expect(
+      await chrome.evalJs<number>(`document.querySelectorAll('[data-transfer-status="completed"]').length`),
+    ).toBe(4);
     await chrome.clickSelector('[data-testid="transfer-toggle-btn"]');
     await chrome.waitFor(() =>
       chrome.evalJs<boolean>(`!document.querySelector('[data-testid="transfer-drawer"]')`),
     );
     await chrome.waitForSelector('[data-testid="transfer-status-pill"][data-collapsed="true"]');
-    await chrome.clickSelector('[data-testid="transfer-status-pill"]');
-    await chrome.waitForSelector('[data-testid="transfer-drawer"]');
 
     expect(chrome.exceptions).toEqual([]);
   }, 45_000);
