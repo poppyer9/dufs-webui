@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { isDirEntry, joinDirAndName, type DirectoryData, type Entry } from "../api/dufsClient";
 import { isEditableCandidate } from "../preview/fileClassify";
 import { canDeleteEntry, canMoveEntry, formatDeniedReason } from "./fileOps";
-import { useModalKeys } from "./useModalKeys";
+import { clampPopoverPosition, useModalKeys, useOutsideDismiss } from "./useModalKeys";
 
 export type ContextMenuActionId =
   | "open"
@@ -46,6 +46,7 @@ export interface BuildDirectoryContextMenuOptions {
   dirPath: string;
   directory: Pick<DirectoryData, "allow_archive" | "auth" | "user">;
   pinnedDirs: readonly string[];
+  includeRevealInTree?: boolean;
 }
 
 const ARCHIVE_DISABLED_REASON = "Archive (.zip) downloads are disabled";
@@ -60,7 +61,7 @@ function buildCopySignedLinkItem(disabled: boolean): ContextMenuItem {
 }
 
 export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOptions): ContextMenuItem[] {
-  const { dirPath, directory, pinnedDirs } = opts;
+  const { dirPath, directory, pinnedDirs, includeRevealInTree = true } = opts;
   const isRoot = dirPath === "/";
   const isPinned = pinnedDirs.includes(dirPath);
 
@@ -70,11 +71,15 @@ export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOp
       label: "Open Folder",
       disabled: false,
     },
-    {
+  ];
+  if (includeRevealInTree) {
+    items.push({
       id: "reveal-in-tree",
       label: "Reveal in Tree",
       disabled: false,
-    },
+    });
+  }
+  items.push(
     {
       id: "download",
       label: "Download .zip",
@@ -87,7 +92,7 @@ export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOp
       label: "Copy URL",
       disabled: false,
     },
-  ];
+  );
 
   if (directory.auth && directory.user) {
     items.push(buildCopySignedLinkItem(!directory.allow_archive));
@@ -362,24 +367,10 @@ export function ContextMenu({ x, y, items, onAction, onClose }: ContextMenuProps
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useModalKeys({ onEscape: onClose });
+  useOutsideDismiss(menuRef, onClose);
 
-  useEffect(() => {
-    const onPointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    window.addEventListener("mousedown", onPointerDown, true);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown, true);
-    };
-  }, [onClose]);
-
-  const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
-  const vh = typeof window !== "undefined" ? window.innerHeight : 900;
   const estimatedHeight = items.length * 30 + 20;
-  const left = Math.max(8, Math.min(x, vw - 252));
-  const top = Math.max(8, Math.min(y, vh - Math.min(estimatedHeight, 460)));
+  const { left, top } = clampPopoverPosition(x, y, 252, Math.min(estimatedHeight, 460));
 
   return (
     <div

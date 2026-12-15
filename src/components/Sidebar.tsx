@@ -16,7 +16,8 @@ interface TreeBranchProps {
   setDragTarget: (target: SidebarDropTarget) => void;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
   onDropIntentChange?: (intent: DropIntentPreview | null) => void;
-  onContextMenuDir?: (e: React.MouseEvent, dirPath: string) => void;
+  onContextMenuDir?: (e: React.MouseEvent, dirPath: string, options?: { fromTree?: boolean }) => void;
+  revealedTreePath?: string | null;
 }
 
 function TreeBranch({
@@ -29,6 +30,7 @@ function TreeBranch({
   onDropOnDir,
   onDropIntentChange,
   onContextMenuDir,
+  revealedTreePath,
 }: TreeBranchProps) {
   const state = useWorkbenchState(store);
   const expanded = state.expandedTreePaths.has(dirPath);
@@ -53,11 +55,12 @@ function TreeBranch({
       <div
         className="wb-tree-row"
         data-active={isCurrent}
+        data-revealed={revealedTreePath === dirPath && !isCurrent ? "true" : undefined}
         data-tree-dir={dirPath}
         data-drop-target={isDropActive ? "true" : undefined}
         style={{ paddingLeft: 6 + depth * 12 }}
         onClick={() => void store.navigateTo(dirPath)}
-        onContextMenu={(e) => onContextMenuDir?.(e, dirPath)}
+        onContextMenu={(e) => onContextMenuDir?.(e, dirPath, { fromTree: true })}
         {...dropHandlers}
       >
         <button
@@ -107,6 +110,7 @@ function TreeBranch({
               onDropOnDir={onDropOnDir}
               onDropIntentChange={onDropIntentChange}
               onContextMenuDir={onContextMenuDir}
+              revealedTreePath={revealedTreePath}
             />
           );
         })}
@@ -119,11 +123,13 @@ export function Sidebar({
   onDropOnDir,
   onDropIntentChange,
   onContextMenuDir,
+  revealedTreePath,
 }: {
   store: WorkbenchStore;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
   onDropIntentChange?: (intent: DropIntentPreview | null) => void;
-  onContextMenuDir?: (e: React.MouseEvent, dirPath: string) => void;
+  onContextMenuDir?: (e: React.MouseEvent, dirPath: string, options?: { fromTree?: boolean }) => void;
+  revealedTreePath?: string | null;
 }) {
   const state = useWorkbenchState(store);
   const [dragTarget, setDragTarget] = useState<SidebarDropTarget>(null);
@@ -203,6 +209,7 @@ export function Sidebar({
             onDropOnDir={onDropOnDir}
             onDropIntentChange={onDropIntentChange}
             onContextMenuDir={onContextMenuDir}
+            revealedTreePath={revealedTreePath}
           />
         </div>
       </aside>

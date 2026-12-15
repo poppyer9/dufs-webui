@@ -318,6 +318,12 @@
   font-weight: 500;
 }
 
+.wb-tree-row[data-revealed="true"] {
+  outline: 1px solid var(--border-focus);
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
 .wb-pane {
   flex: 1;
   min-width: 0;

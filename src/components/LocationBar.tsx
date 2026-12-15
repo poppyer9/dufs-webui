@@ -8,8 +8,8 @@ import {
   type Entry,
 } from "../api/dufsClient";
 import { createFolderDropHandlers, type DropIntentPreview } from "../dnd/entryDragDrop";
-import { useModalKeys } from "../operations/useModalKeys";
-import { sortAndFilterEntries, useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
+import { clampPopoverPosition, useModalKeys, useOutsideDismiss } from "../operations/useModalKeys";
+import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 
 interface LocationBarProps {
   store: WorkbenchStore;
@@ -20,12 +20,16 @@ interface LocationBarProps {
   onContextMenuDir?: (e: React.MouseEvent, dirPath: string) => void;
 }
 
-interface SiblingMenuState {
+interface SiblingMenuAnchor {
   targetDir: string;
   parentDir: string;
   currentName: string;
   left: number;
   top: number;
+}
+
+interface SiblingMenuState {
+  anchor: SiblingMenuAnchor;
   loading: boolean;
   error: string | null;
   siblings: Entry[];
@@ -50,16 +54,7 @@ function BreadcrumbSiblingMenu({ menu, anchorRef, onSelectSibling, onClose }: Br
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useModalKeys({ onEscape: onClose });
-
-  useEffect(() => {
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (menuRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
-      onClose();
-    };
-    window.addEventListener("mousedown", onPointerDown, true);
-    return () => window.removeEventListener("mousedown", onPointerDown, true);
-  }, [anchorRef, onClose]);
+  useOutsideDismiss(menuRef, onClose, anchorRef);
 
   return (
     <div
@@ -67,7 +62,7 @@ function BreadcrumbSiblingMenu({ menu, anchorRef, onSelectSibling, onClose }: Br
       className="wb-ctx-menu wb-sibling-menu"
       data-testid="breadcrumb-sibling-menu"
       role="menu"
-      style={{ left: menu.left, top: menu.top }}
+      style={{ left: menu.anchor.left, top: menu.anchor.top }}
     >
       {menu.loading && <div className="wb-sibling-status">Loading…</div>}
       {!menu.loading && menu.error && (
@@ -81,8 +76,8 @@ function BreadcrumbSiblingMenu({ menu, anchorRef, onSelectSibling, onClose }: Br
       {!menu.loading &&
         !menu.error &&
         menu.siblings.map((entry) => {
-          const siblingPath = joinDirAndName(menu.parentDir, entry.name);
-          const isCurrentSibling = entry.name === menu.currentName;
+          const siblingPath = joinDirAndName(menu.anchor.parentDir, entry.name);
+          const isCurrentSibling = entry.name === menu.anchor.currentName;
           return (
             <button
               key={siblingPath}
@@ -139,76 +134,42 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropInt
 
   const toggleSiblingMenu = useCallback(
     async (targetDir: string, currentName: string, anchorEl: HTMLButtonElement) => {
-      if (siblingMenu?.targetDir === targetDir) {
+      if (siblingMenu?.anchor.targetDir === targetDir) {
         closeSiblingMenu();
         return;
       }
 
       const parentDir = getParentDirHref(targetDir);
       const rect = anchorEl.getBoundingClientRect();
-      const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
-      const vh = typeof window !== "undefined" ? window.innerHeight : 900;
-      const left = Math.max(8, Math.min(rect.left, vw - 228));
-      const top = Math.max(8, Math.min(rect.bottom + 4, vh - 310));
+      const { left, top } = clampPopoverPosition(rect.left, rect.bottom + 4, 228, 310);
       anchorRef.current = anchorEl;
 
-      const cached = store.getState().treeChildren[parentDir];
-      if (cached) {
-        const siblings = sortAndFilterEntries(cached, "name", true, "");
-        setSiblingMenu({
-          targetDir,
-          parentDir,
-          currentName,
-          left,
-          top,
-          loading: false,
-          error: null,
-          siblings,
-        });
-        return;
-      }
-
+      const anchor: SiblingMenuAnchor = { targetDir, parentDir, currentName, left, top };
+      const cached = store.getCachedSubdirectories(parentDir);
       const seq = ++siblingSeqRef.current;
       setSiblingMenu({
-        targetDir,
-        parentDir,
-        currentName,
-        left,
-        top,
-        loading: true,
+        anchor,
+        loading: cached === null,
         error: null,
-        siblings: [],
+        siblings: cached ?? [],
       });
 
       try {
-        const subDirs = await store.listSubdirectories(parentDir);
+        const siblings = await store.listSubdirectories(parentDir, { refresh: true });
         if (seq !== siblingSeqRef.current) return;
-        const siblings = sortAndFilterEntries(subDirs, "name", true, "");
-        setSiblingMenu({
-          targetDir,
-          parentDir,
-          currentName,
-          left,
-          top,
-          loading: false,
-          error: null,
-          siblings,
-        });
+        setSiblingMenu({ anchor, loading: false, error: null, siblings });
       } catch (err) {
         if (seq !== siblingSeqRef.current) return;
+        if (cached !== null) return;
         setSiblingMenu({
-          targetDir,
-          parentDir,
-          currentName,
-          left,
-          top,
+          anchor,
           loading: false,
           error: formatDufsErrorMessage(err),
           siblings: [],
         });
       }
     },
-    [closeSiblingMenu, siblingMenu?.targetDir, store],
+    [closeSiblingMenu, siblingMenu?.anchor.targetDir, store],
   );
 
   if (editing) {
@@ -299,9 +260,9 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropInt
                   type="button"
                   className="wb-crumb-sibling-btn"
                   aria-label={`Browse siblings of ${label}`}
-                  aria-expanded={siblingMenu?.targetDir === target}
+                  aria-expanded={siblingMenu?.anchor.targetDir === target}
                   data-breadcrumb-siblings={target}
-                  data-open={siblingMenu?.targetDir === target ? "true" : undefined}
+                  data-open={siblingMenu?.anchor.targetDir === target ? "true" : undefined}
                   title={`Switch sibling of ${label}`}
                   onClick={(e) => {
                     e.stopPropagation();

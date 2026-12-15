@@ -112,7 +112,7 @@ Themes follow OS `prefers-color-scheme` on first visit and persist explicit over
 
 - **Tier 1 (`40px`, `--bg-elevated`, `border-bottom: 1px solid var(--border-subtle)`):**
   - Left: `Up` (`Backspace` / `Alt+Up`) and `Back` (`history.back()`) `26px`-high buttons.
-  - Center (`flex: 1`): Recessed pill **Location Bar** (`height: 28px`, `border-radius: 999px`, `--bg-sunken`, `1px solid var(--border-hairline)`). Renders clickable **Breadcrumb** chips separated by `ChevronRight` (`12px`), with the current **Directory** chip highlighted (`--bg-elevated`, `font-weight: 600`) and a right-aligned `Pin` toggle button. Clicking blank space inside the pill or pressing `Alt+L` switches to a focus-selected monospace `<input>` (`Enter` navigates, `Esc` cancels).
+  - Center (`flex: 1`): Recessed pill **Location Bar** (`height: 28px`, `border-radius: 999px`, `--bg-sunken`, `1px solid var(--border-hairline)`). Renders clickable **Breadcrumb** chips separated by `/` (`wb-crumb-sep`), with the current **Directory** chip highlighted (`--bg-elevated`, `font-weight: 600`), a `ChevronDown` (`11px`) sibling-switcher dropdown on each non-root chip, and a right-aligned `Pin` toggle button. Clicking blank space inside the pill or pressing `Alt+L` switches to a focus-selected monospace `<input>` (`Enter` navigates, `Esc` cancels).
   - Right: Instant local **Filter** pill input (`/` shortcut, `width: 175px`, `height: 28px`, `border-radius: 999px`, clears on `Esc` or clear button) and `Search ⌘K` button (`Ctrl+K` / `Ctrl+Shift+F` when `allow_search` is true).
 - **Tier 2 (`36px`, `--bg-surface`, `border-bottom: 1px solid var(--border-hairline)`):**
   - Left: `Sidebar` toggle (`Ctrl+B`), vertical `16px` hairline divider, and explicit icon+label action buttons: `New Folder` (`Shift+N`), `Upload`, `Cut` (`Ctrl+X`), `Copy` (`Ctrl+C`), `Paste` (`Ctrl+V` shown/enabled when **Clipboard** non-empty), `Delete` (`Delete`), and `Download .zip` (when `allow_archive` is enabled). Actions disallowed by directory/entry permissions or empty selection render disabled with an explanatory `title` tooltip.
@@ -121,7 +121,7 @@ Themes follow OS `prefers-color-scheme` on first visit and persist explicit over
 ### 5.2 Sidebar (`204px`)
 
 - **Pinned Directories** section: rounded pill rows (`border-radius: 6px`, `padding: 5px 9px`), `Pin` icon + folder basename; active **Directory** highlighted with `--bg-selected` and `--accent-blue`. Accepts drag-drop (`MOVE`/`COPY` for internal drags, OS upload into target folder for external drops) and supports unpinning via hover/context menu.
-- **Folders** section: lazy-loaded expandable tree (`26px` row height, `border-radius: 6px`, `12px` per depth level). Clicking chevron expands/collapses children via `?json` without changing the active **Directory**; clicking the row navigates.
+- **Folders** section: lazy-loaded expandable tree (`26px` row height, `border-radius: 6px`, `12px` per depth level). Clicking chevron expands/collapses children via `?json` without changing the active **Directory**; clicking the row navigates; **Reveal in Tree** (from breadcrumb/pin/folder context menus) opens the **Sidebar** if collapsed and expands ancestor branches to show the target folder.
 
 ### 5.3 Directory Pane (`Details` & `Icons`)
 

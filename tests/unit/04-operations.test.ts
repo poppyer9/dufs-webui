@@ -570,6 +570,13 @@ describe("Slice 3: Recursive Search reveal and Auth signed links", () => {
       pinnedDirs: ["/"],
     });
     expect(subItems.find((i) => i.id === "reveal-in-tree")?.label).toBe("Reveal in Tree");
+    const treeItems = buildDirectoryContextMenuItems({
+      dirPath: "/runs/eval",
+      directory: authDir,
+      pinnedDirs: ["/"],
+      includeRevealInTree: false,
+    });
+    expect(treeItems.find((i) => i.id === "reveal-in-tree")).toBeUndefined();
     expect(subItems.find((i) => i.id === "download")?.disabled).toBe(true);
     expect(subItems.find((i) => i.id === "copy-signed-link")).toBeUndefined();
     const subPin = subItems.find((i) => i.id === "pin");

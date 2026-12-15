@@ -325,6 +325,7 @@ export class WorkbenchStore {
   private listeners = new Set<() => void>();
   private navAbort: AbortController | null = null;
   private treeRefreshSeq = 0;
+  private inFlightTreeFetches = new Map<string, Promise<void>>();
   private hasPersistedExpandedTree: boolean;
   private state: WorkbenchState;
 
@@ -630,18 +631,29 @@ export class WorkbenchStore {
     }
 
     const missing = ancestors.filter(
-      (ancestor) => !this.state.treeChildren[ancestor] && !this.state.loadingTreePaths.has(ancestor),
+      (ancestor) => !this.state.treeChildren[ancestor] && !this.inFlightTreeFetches.has(ancestor),
     );
-    await this.fetchTreeBranches(missing, this.treeRefreshSeq, true);
-    if (expandedChanged || missing.length > 0) {
+    const missingFetch = this.fetchTreeBranches(missing, this.treeRefreshSeq, true);
+    const pendingAncestors = ancestors
+      .map((ancestor) => this.inFlightTreeFetches.get(ancestor))
+      .filter((p): p is Promise<void> => Boolean(p));
+    await Promise.all([missingFetch, ...pendingAncestors]);
+    if (expandedChanged || ancestors.length > 0) {
       this.persistExpandedTree(this.state.expandedTreePaths);
     }
   }
 
-  async listSubdirectories(rawDirHref: string): Promise<Entry[]> {
+  getCachedSubdirectories(rawDirHref: string): Entry[] | null {
+    const cached = this.state.treeChildren[normalizeDirPath(rawDirHref)];
+    return cached ? sortAndFilterEntries(cached, "name", true, "") : null;
+  }
+
+  async listSubdirectories(rawDirHref: string, options?: { refresh?: boolean }): Promise<Entry[]> {
     const dirHref = normalizeDirPath(rawDirHref);
-    const cached = this.state.treeChildren[dirHref];
-    if (cached) return cached;
+    if (!options?.refresh) {
+      const cached = this.getCachedSubdirectories(dirHref);
+      if (cached) return cached;
+    }
     const dir = await this.client.listDirectory(dirHref);
     const subDirs = dir.paths.filter(isDirEntry);
     this.emit({
@@ -650,7 +662,7 @@ export class WorkbenchStore {
         [dirHref]: subDirs,
       },
     });
-    return subDirs;
+    return sortAndFilterEntries(subDirs, "name", true, "");
   }
 
   togglePin(rawDirHref: string): void {
@@ -840,40 +852,48 @@ export class WorkbenchStore {
     this.fetchTreeBranches(targets, this.treeRefreshSeq, true);
   }
 
-  private async fetchTreeBranch(dirHref: string, seq: number, trackLoading: boolean): Promise<void> {
-    const patch: Partial<WorkbenchState> = {};
-    try {
-      const dir = await this.client.listDirectory(dirHref);
-      if (seq === this.treeRefreshSeq && this.state.expandedTreePaths.has(dirHref)) {
-        patch.treeChildren = {
-          ...this.state.treeChildren,
-          [dirHref]: dir.paths.filter(isDirEntry),
-        };
-      }
-    } catch (err) {
-      if (
-        seq === this.treeRefreshSeq &&
-        err instanceof DufsApiError &&
-        (err.status === 401 || err.status === 403 || err.status === 404)
-      ) {
-        const nextExpanded = new Set(this.state.expandedTreePaths);
-        if (nextExpanded.delete(dirHref)) {
-          this.persistExpandedTree(nextExpanded);
-          patch.expandedTreePaths = nextExpanded;
+  private fetchTreeBranch(dirHref: string, seq: number, trackLoading: boolean): Promise<void> {
+    const run = (async () => {
+      const patch: Partial<WorkbenchState> = {};
+      try {
+        const dir = await this.client.listDirectory(dirHref);
+        if (seq === this.treeRefreshSeq && this.state.expandedTreePaths.has(dirHref)) {
+          patch.treeChildren = {
+            ...this.state.treeChildren,
+            [dirHref]: dir.paths.filter(isDirEntry),
+          };
         }
-        if (dirHref in this.state.treeChildren) {
-          const updatedChildren = { ...this.state.treeChildren };
-          delete updatedChildren[dirHref];
-          patch.treeChildren = updatedChildren;
+      } catch (err) {
+        if (
+          seq === this.treeRefreshSeq &&
+          err instanceof DufsApiError &&
+          (err.status === 401 || err.status === 403 || err.status === 404)
+        ) {
+          const nextExpanded = new Set(this.state.expandedTreePaths);
+          if (nextExpanded.delete(dirHref)) {
+            this.persistExpandedTree(nextExpanded);
+            patch.expandedTreePaths = nextExpanded;
+          }
+          if (dirHref in this.state.treeChildren) {
+            const updatedChildren = { ...this.state.treeChildren };
+            delete updatedChildren[dirHref];
+            patch.treeChildren = updatedChildren;
+          }
         }
       }
-    }
-    if (trackLoading && this.state.loadingTreePaths.has(dirHref)) {
-      const nextLoading = new Set(this.state.loadingTreePaths);
-      nextLoading.delete(dirHref);
-      patch.loadingTreePaths = nextLoading;
-    }
-    if (Object.keys(patch).length > 0) this.emit(patch);
+      if (trackLoading && this.state.loadingTreePaths.has(dirHref)) {
+        const nextLoading = new Set(this.state.loadingTreePaths);
+        nextLoading.delete(dirHref);
+        patch.loadingTreePaths = nextLoading;
+      }
+      if (Object.keys(patch).length > 0) this.emit(patch);
+    })().finally(() => {
+      if (this.inFlightTreeFetches.get(dirHref) === run) {
+        this.inFlightTreeFetches.delete(dirHref);
+      }
+    });
+    this.inFlightTreeFetches.set(dirHref, run);
+    return run;
   }
 
   private fetchTreeBranches(targets: readonly string[], seq: number, trackLoading: boolean): Promise<void> {

@@ -121,9 +121,10 @@ export function App({ store }: { store: WorkbenchStore }) {
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<
     | { kind: "entries"; x: number; y: number; entries: Entry[] }
-    | { kind: "dir"; x: number; y: number; dirPath: string }
+    | { kind: "dir"; x: number; y: number; dirPath: string; fromTree?: boolean }
     | null
   >(null);
+  const [revealedTreePath, setRevealedTreePath] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ text: string; detail?: string } | null>(null);
   const [pasteBusy, setPasteBusy] = useState(false);
   const [transferDrawerCollapsed, setTransferDrawerCollapsed] = useState(false);
@@ -136,6 +137,7 @@ export function App({ store }: { store: WorkbenchStore }) {
   const modalOpenRef = useRef(false);
   const editorDirtyRef = useRef(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settledTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const prevAuthUserRef = useRef<string | null>(state.directory.user);
   const autoCollapseOnSettleRef = useRef(false);
@@ -188,6 +190,7 @@ export function App({ store }: { store: WorkbenchStore }) {
   useEffect(() => {
     return () => {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
       for (const timer of settledTimersRef.current.values()) clearTimeout(timer);
       settledTimersRef.current.clear();
       tokenCache.dispose();
@@ -654,15 +657,21 @@ export function App({ store }: { store: WorkbenchStore }) {
     [store],
   );
 
-  const openDirContextMenu = useCallback((e: React.MouseEvent, dirPath: string) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setContextMenu({ kind: "dir", x: e.clientX, y: e.clientY, dirPath });
-  }, []);
+  const openDirContextMenu = useCallback(
+    (e: React.MouseEvent, dirPath: string, options?: { fromTree?: boolean }) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setContextMenu({ kind: "dir", x: e.clientX, y: e.clientY, dirPath, fromTree: options?.fromTree });
+    },
+    [],
+  );
 
   const revealPathInTree = useCallback(
     async (dirPath: string) => {
       await store.revealInTree(dirPath);
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+      setRevealedTreePath(dirPath);
+      revealTimerRef.current = setTimeout(() => setRevealedTreePath(null), 1800);
       requestAnimationFrame(() => {
         const el = document.querySelector(`[data-tree-dir="${CSS.escape(dirPath)}"]`);
         el?.scrollIntoView({ block: "nearest" });
@@ -1046,6 +1055,7 @@ export function App({ store }: { store: WorkbenchStore }) {
         dirPath: contextMenu.dirPath,
         directory: state.directory,
         pinnedDirs: state.pinnedDirs,
+        includeRevealInTree: !contextMenu.fromTree,
       });
     }
     return buildContextMenuItems({
@@ -1328,6 +1338,7 @@ export function App({ store }: { store: WorkbenchStore }) {
           onDropOnDir={(e, destDir) => void handleDropOnDir(e, destDir)}
           onDropIntentChange={setDropIntent}
           onContextMenuDir={openDirContextMenu}
+          revealedTreePath={revealedTreePath}
         />
         <DirectoryPane
           store={store}
