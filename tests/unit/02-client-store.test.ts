@@ -526,6 +526,83 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
     expect(collapsedReload.getState().expandedTreePaths.size).toBe(0);
     expect(requests).toEqual([]);
   });
+
+  test("revealInTree opens Sidebar, expands and fetches ancestor chain without expanding target, and listSubdirectories reuses treeChildren cache", async () => {
+    const map = new Map<string, string>();
+    map.set("dufs_sidebar_open", "false");
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+
+    const makeIndexPayload = (href: string, dirs: string[]) => ({
+      href,
+      kind: "Index",
+      uri_prefix: "/",
+      allow_upload: true,
+      allow_delete: true,
+      dir_exists: true,
+      auth: false,
+      user: null,
+      paths: dirs.map((name) => ({ path_type: "Dir" as const, name, mtime: 1000, size: 1 })),
+    });
+
+    const requests: string[] = [];
+    const transport: DufsTransport = {
+      async request(url) {
+        requests.push(url);
+        if (url === "/runs/?json") {
+          return new Response(JSON.stringify(makeIndexPayload("/runs", ["2026-12-09", "2026-12-10"])), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url === "/runs/2026-12-09/?json") {
+          return new Response(JSON.stringify(makeIndexPayload("/runs/2026-12-09", ["checkpoints", "logs"])), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url === "/datasets/?json") {
+          return new Response(JSON.stringify(makeIndexPayload("/datasets", ["shards"])), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    };
+
+    const store = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/", transport }),
+      storage,
+      pushHistory: () => {},
+    });
+    await store.hydrateFromBase64(encodeBase64Utf8(JSON.stringify(makeIndexPayload("/", ["runs", "datasets"]))));
+    expect(store.getState().sidebarOpen).toBe(false);
+    requests.length = 0;
+
+    await store.revealInTree("/runs/2026-12-09/checkpoints");
+    expect(store.getState().sidebarOpen).toBe(true);
+    expect(map.get("dufs_sidebar_open")).toBe("true");
+    expect([...store.getState().expandedTreePaths].sort()).toEqual(["/", "/runs", "/runs/2026-12-09"]);
+    expect(requests.sort()).toEqual(["/runs/2026-12-09/?json", "/runs/?json"]);
+    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "[]").sort()).toEqual(["/", "/runs", "/runs/2026-12-09"]);
+    expect(store.getState().treeChildren["/runs/2026-12-09"]?.map((e) => e.name)).toEqual(["checkpoints", "logs"]);
+
+    // listSubdirectories reuses cached /runs without fetching, and fetches+caches uncached /datasets
+    requests.length = 0;
+    const cachedRuns = await store.listSubdirectories("/runs");
+    expect(cachedRuns.map((e) => e.name)).toEqual(["2026-12-09", "2026-12-10"]);
+    expect(requests).toEqual([]);
+
+    const fetchedDatasets = await store.listSubdirectories("/datasets");
+    expect(fetchedDatasets.map((e) => e.name)).toEqual(["shards"]);
+    expect(requests).toEqual(["/datasets/?json"]);
+    expect(store.getState().treeChildren["/datasets"]?.map((e) => e.name)).toEqual(["shards"]);
+  });
 });
 
 import { computeVirtualGridRange, computeVirtualRowRange } from "../../src/lib/useVirtualRows";

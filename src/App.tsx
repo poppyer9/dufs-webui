@@ -660,6 +660,17 @@ export function App({ store }: { store: WorkbenchStore }) {
     setContextMenu({ kind: "dir", x: e.clientX, y: e.clientY, dirPath });
   }, []);
 
+  const revealPathInTree = useCallback(
+    async (dirPath: string) => {
+      await store.revealInTree(dirPath);
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-tree-dir="${CSS.escape(dirPath)}"]`);
+        el?.scrollIntoView({ block: "nearest" });
+      });
+    },
+    [store],
+  );
+
   const handleContextMenuAction = useCallback(
     async (action: ContextMenuActionId) => {
       if (!contextMenu) return;
@@ -670,6 +681,9 @@ export function App({ store }: { store: WorkbenchStore }) {
         switch (action) {
           case "open":
             void store.navigateTo(dirPath);
+            break;
+          case "reveal-in-tree":
+            await revealPathInTree(dirPath);
             break;
           case "download":
             downloadDirArchive(dirPath);
@@ -705,6 +719,11 @@ export function App({ store }: { store: WorkbenchStore }) {
           break;
         case "reveal":
           if (single) revealSearchEntry(single);
+          break;
+        case "reveal-in-tree":
+          if (single && isDirEntry(single)) {
+            await revealPathInTree(joinDirAndName(cur.directory.href, single.name));
+          }
           break;
         case "download":
           if (entries.length === 0) {
@@ -776,6 +795,7 @@ export function App({ store }: { store: WorkbenchStore }) {
       openQuickLookOn,
       requestDeleteEntries,
       requestDownloads,
+      revealPathInTree,
       revealSearchEntry,
       showNotice,
       startCopyEntries,

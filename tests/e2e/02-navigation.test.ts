@@ -173,6 +173,40 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     // Alt+Up returns to "/"
     await chrome.pressKey("ArrowUp", { modifiers: 1 });
     await chrome.waitForSelector('[data-entry-name="alpha.txt"]');
+
+    // Collapse /runs and toggle Sidebar closed, jump deep via Alt+L, then Reveal in Tree from Location Bar context menu
+    await chrome.clickSelector('[data-tree-toggle="/runs"]');
+    await chrome.waitFor(() => chrome.evalJs<boolean>(`!document.querySelector('[data-tree-dir="/runs/2026-12-09"]')`));
+    await chrome.pressKey("b", { modifiers: 2 }); // Ctrl+B toggles Sidebar closed
+    await chrome.waitFor(() => chrome.evalJs<boolean>(`!document.querySelector('[data-testid="sidebar"]')`));
+
+    await chrome.pressKey("l", { modifiers: 1 });
+    await chrome.waitForSelector('[data-testid="location-input"]');
+    await chrome.typeText("/runs/2026-12-09/checkpoints");
+    await chrome.pressKey("Enter");
+    await chrome.waitForSelector('[data-breadcrumb-dir="/runs/2026-12-09/checkpoints"]');
+
+    // Root has no sibling dropdown button; deeper segments do
+    expect(await chrome.evalJs<boolean>(`Boolean(document.querySelector('[data-breadcrumb-siblings="/"]'))`)).toBe(false);
+
+    // Right-click active breadcrumb -> Reveal in Tree opens Sidebar and expands ancestors
+    await chrome.clickSelector('[data-breadcrumb-dir="/runs/2026-12-09/checkpoints"]', { button: "right" });
+    await chrome.waitForSelector('[data-ctx-action="reveal-in-tree"]');
+    await chrome.clickSelector('[data-ctx-action="reveal-in-tree"]');
+    await chrome.waitForSelector('[data-tree-dir="/runs/2026-12-09/checkpoints"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/runs/2026-12-09/checkpoints/");
+
+    // Click sibling dropdown on /runs breadcrumb and navigate to sibling /datasets
+    await chrome.clickSelector('[data-breadcrumb-siblings="/runs"]');
+    await chrome.waitForSelector('[data-testid="breadcrumb-sibling-menu"] [data-sibling-dir="/datasets"]');
+    expect(
+      await chrome.evalJs<string | null>(
+        `document.querySelector('[data-testid="breadcrumb-sibling-menu"] [data-sibling-dir="/runs"]')?.getAttribute('data-current') ?? null`,
+      ),
+    ).toBe("true");
+    await chrome.clickSelector('[data-testid="breadcrumb-sibling-menu"] [data-sibling-dir="/datasets"]');
+    await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
   }, 30_000);
 
   test("Filter (/), Details sorting, Icons <= 2MB lazy thumbnails, Theme toggle, Selection physics (Ctrl/Shift/Ctrl+A/Marquee/middle-click), and 10k-row virtualization", async () => {

@@ -599,6 +599,60 @@ export class WorkbenchStore {
     }
   }
 
+  async revealInTree(rawDirHref: string): Promise<void> {
+    const dirHref = normalizeDirPath(rawDirHref);
+    const ancestors: string[] = [];
+    let cur = dirHref;
+    while (cur !== "/") {
+      cur = getParentDirHref(cur);
+      ancestors.unshift(cur);
+    }
+
+    const expanded = new Set(this.state.expandedTreePaths);
+    let expandedChanged = false;
+    for (const ancestor of ancestors) {
+      if (!expanded.has(ancestor)) {
+        expanded.add(ancestor);
+        expandedChanged = true;
+      }
+    }
+
+    const patch: Partial<WorkbenchState> = {};
+    if (!this.state.sidebarOpen) {
+      this.persist("dufs_sidebar_open", "true");
+      patch.sidebarOpen = true;
+    }
+    if (expandedChanged) {
+      patch.expandedTreePaths = expanded;
+    }
+    if (Object.keys(patch).length > 0) {
+      this.emit(patch);
+    }
+
+    const missing = ancestors.filter(
+      (ancestor) => !this.state.treeChildren[ancestor] && !this.state.loadingTreePaths.has(ancestor),
+    );
+    await this.fetchTreeBranches(missing, this.treeRefreshSeq, true);
+    if (expandedChanged || missing.length > 0) {
+      this.persistExpandedTree(this.state.expandedTreePaths);
+    }
+  }
+
+  async listSubdirectories(rawDirHref: string): Promise<Entry[]> {
+    const dirHref = normalizeDirPath(rawDirHref);
+    const cached = this.state.treeChildren[dirHref];
+    if (cached) return cached;
+    const dir = await this.client.listDirectory(dirHref);
+    const subDirs = dir.paths.filter(isDirEntry);
+    this.emit({
+      treeChildren: {
+        ...this.state.treeChildren,
+        [dirHref]: subDirs,
+      },
+    });
+    return subDirs;
+  }
+
   togglePin(rawDirHref: string): void {
     const dirHref = normalizeDirPath(rawDirHref);
     const exists = this.state.pinnedDirs.includes(dirHref);
@@ -822,8 +876,8 @@ export class WorkbenchStore {
     if (Object.keys(patch).length > 0) this.emit(patch);
   }
 
-  private fetchTreeBranches(targets: readonly string[], seq: number, trackLoading: boolean): void {
-    if (targets.length === 0) return;
+  private fetchTreeBranches(targets: readonly string[], seq: number, trackLoading: boolean): Promise<void> {
+    if (targets.length === 0) return Promise.resolve();
 
     if (trackLoading) {
       const loading = new Set(this.state.loadingTreePaths);
@@ -831,9 +885,7 @@ export class WorkbenchStore {
       this.emit({ loadingTreePaths: loading });
     }
 
-    for (const dirHref of targets) {
-      void this.fetchTreeBranch(dirHref, seq, trackLoading);
-    }
+    return Promise.all(targets.map((dirHref) => this.fetchTreeBranch(dirHref, seq, trackLoading))).then(() => undefined);
   }
 
   refreshExpandedTree(options?: { skipDir?: string }): void {

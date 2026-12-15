@@ -550,7 +550,15 @@ describe("Slice 3: Recursive Search reveal and Auth signed links", () => {
       directory: authDir,
       pinnedDirs: ["/"],
     });
-    expect(rootItems.map((i) => i.id)).toEqual(["open", "download", "copy-url", "copy-signed-link", "pin", "refresh"]);
+    expect(rootItems.map((i) => i.id)).toEqual([
+      "open",
+      "reveal-in-tree",
+      "download",
+      "copy-url",
+      "copy-signed-link",
+      "pin",
+      "refresh",
+    ]);
     const rootPin = rootItems.find((i) => i.id === "pin");
     expect(rootPin?.label).toBe("Unpin from Sidebar");
     expect(rootPin?.disabled).toBe(true);
@@ -561,11 +569,32 @@ describe("Slice 3: Recursive Search reveal and Auth signed links", () => {
       directory: { ...authDir, allow_archive: false, auth: false, user: null },
       pinnedDirs: ["/"],
     });
+    expect(subItems.find((i) => i.id === "reveal-in-tree")?.label).toBe("Reveal in Tree");
     expect(subItems.find((i) => i.id === "download")?.disabled).toBe(true);
     expect(subItems.find((i) => i.id === "copy-signed-link")).toBeUndefined();
     const subPin = subItems.find((i) => i.id === "pin");
     expect(subPin?.label).toBe("Pin to Sidebar");
     expect(subPin?.disabled).toBe(false);
+
+    const dirEntryItems = buildContextMenuItems({
+      directory: authDir,
+      selectedEntries: [makeEntry({ path_type: "Dir", name: "checkpoints" })],
+      hasClipboard: false,
+      isSearchMode: false,
+      pinnedDirs: ["/"],
+    });
+    expect(dirEntryItems.find((i) => i.id === "reveal-in-tree")).toMatchObject({
+      label: "Reveal in Tree",
+      disabled: false,
+    });
+    const fileEntryItems = buildContextMenuItems({
+      directory: authDir,
+      selectedEntries: [makeEntry({ path_type: "File", name: "notes.txt" })],
+      hasClipboard: false,
+      isSearchMode: false,
+      pinnedDirs: ["/"],
+    });
+    expect(fileEntryItems.find((i) => i.id === "reveal-in-tree")).toBeUndefined();
 
     const requested: string[] = [];
     const client = new DufsClient({

@@ -9,6 +9,7 @@ export type ContextMenuActionId =
   | "quick-look"
   | "edit"
   | "reveal"
+  | "reveal-in-tree"
   | "download"
   | "copy-url"
   | "copy-signed-link"
@@ -67,6 +68,11 @@ export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOp
     {
       id: "open",
       label: "Open Folder",
+      disabled: false,
+    },
+    {
+      id: "reveal-in-tree",
+      label: "Reveal in Tree",
       disabled: false,
     },
     {
@@ -205,6 +211,14 @@ export function buildContextMenuItems(opts: BuildContextMenuOptions): ContextMen
       items.push({
         id: "reveal",
         label: "Reveal in Directory",
+        disabled: false,
+      });
+    }
+
+    if (isDir) {
+      items.push({
+        id: "reveal-in-tree",
+        label: "Reveal in Tree",
         disabled: false,
       });
     }
