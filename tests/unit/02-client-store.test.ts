@@ -455,6 +455,12 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
             headers: { "content-type": "application/json" },
           });
         }
+        if (url === "/sub/runs/2026-12-09/?json") {
+          return new Response(JSON.stringify(makeIndexPayload("/runs/2026-12-09", ["checkpoints"])), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
         if (url === "/sub/stale/?json") {
           return new Response("Not Found", { status: 404 });
         }
@@ -469,8 +475,14 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
     });
     await store1.hydrateFromBase64(encodeBase64Utf8(JSON.stringify(makeIndexPayload("/", ["runs", "datasets"]))));
     await store1.toggleTreeExpand("/runs");
-    await store1.toggleTreeExpand("/stale");
-    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "[]")).toEqual(["/", "/runs", "/stale"]);
+    await store1.toggleTreeExpand("/runs/2026-12-09");
+    await store1.toggleTreeExpand("/missing");
+    // Failed 404 toggle does not persist "/missing"
+    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "[]")).toEqual(["/", "/runs", "/runs/2026-12-09"]);
+
+    // Collapse "/runs" while keeping "/runs/2026-12-09" expanded underneath, and inject a deleted "/stale" dir
+    await store1.toggleTreeExpand("/runs");
+    map.set("dufs_expanded_tree", JSON.stringify(["/", "/runs/2026-12-09", "/stale"]));
 
     // Simulate full browser reload (Ctrl-R) on /datasets/ with a fresh WorkbenchStore + __INDEX_DATA__
     requests.length = 0;
@@ -482,17 +494,26 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
     await reloaded.hydrateFromBase64(encodeBase64Utf8(JSON.stringify(makeIndexPayload("/datasets", ["shards"]))));
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(requests.sort()).toEqual(["/sub/?json", "/sub/runs/?json", "/sub/stale/?json"]);
-    expect([...reloaded.getState().expandedTreePaths].sort()).toEqual(["/", "/runs"]);
-    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "[]").sort()).toEqual(["/", "/runs"]);
+    // Only visible expanded branches ("/" and "/stale") are fetched; hidden "/runs/2026-12-09" stays lazy
+    expect(requests.sort()).toEqual(["/sub/?json", "/sub/stale/?json"]);
+    expect([...reloaded.getState().expandedTreePaths].sort()).toEqual(["/", "/runs/2026-12-09"]);
+    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "[]").sort()).toEqual(["/", "/runs/2026-12-09"]);
     expect(reloaded.getState().treeChildren["/"]?.map((e) => e.name)).toEqual(["runs", "datasets"]);
-    expect(reloaded.getState().treeChildren["/runs"]?.map((e) => e.name)).toEqual(["2026-12-09"]);
     expect(reloaded.getState().treeChildren["/datasets"]?.map((e) => e.name)).toEqual(["shards"]);
     expect(reloaded.getState().loadingTreePaths.size).toBe(0);
+
+    // Expanding "/runs" lazily fetches "/runs" and its restored expanded child "/runs/2026-12-09"
+    requests.length = 0;
+    await reloaded.toggleTreeExpand("/runs");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(requests.sort()).toEqual(["/sub/runs/2026-12-09/?json", "/sub/runs/?json"]);
+    expect(reloaded.getState().treeChildren["/runs"]?.map((e) => e.name)).toEqual(["2026-12-09"]);
+    expect(reloaded.getState().treeChildren["/runs/2026-12-09"]?.map((e) => e.name)).toEqual(["checkpoints"]);
 
     // Explicitly collapsing root "/" persists and remains collapsed across reload
     await reloaded.toggleTreeExpand("/");
     await reloaded.toggleTreeExpand("/runs");
+    await reloaded.toggleTreeExpand("/runs/2026-12-09");
     expect(JSON.parse(map.get("dufs_expanded_tree") ?? "null")).toEqual([]);
 
     const collapsedReload = new WorkbenchStore({

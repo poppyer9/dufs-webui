@@ -47,7 +47,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Tier 1 Toolbar** | `40px` fixed height | Full viewport width, `padding: 0 12px`, `gap: 10px` | Always visible | — |
 | **Tier 2 Action Bar** | `36px` fixed height | Full viewport width, `padding: 0 12px`, `gap: 8px` | Always visible | — |
-| **Sidebar** | `204px` width | User-resizable `160px–340px` (`4px` drag handle) | `Ctrl+B` or Tier 2 `Sidebar` button | `dufs_sidebar_open`, `dufs_sidebar_width` |
+| **Sidebar** | `204px` width | User-resizable `160px–340px` (`4px` drag handle) | `Ctrl+B` or Tier 2 `Sidebar` button | `dufs_sidebar_open`, `dufs_sidebar_width`, `dufs_expanded_tree` |
 | **Directory Pane** | `flex: 1` (`min-width: 0`) | Absorbs remaining viewport width; **Details** columns resizable via header dividers (double-click resets) | Never collapsed | `dufs_view_mode`, `dufs_sort`, `dufs_details_cols` |
 | **Inspector** | `320px` width | User-resizable `280px–640px` (`4px` drag handle) | `Alt+I` / `Ctrl+I` or Tier 2 `Inspector` button | `dufs_inspector_open`, `dufs_inspector_width` |
 | **Status Strip** | `26px` fixed height | Full viewport width, `padding: 0 12px` | Always visible | — |
