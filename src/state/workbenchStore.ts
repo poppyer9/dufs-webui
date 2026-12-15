@@ -260,6 +260,23 @@ function readJsonPref<T>(storage: StorageLike | null, key: string, fallback: T):
   return fallback;
 }
 
+function readExpandedTreePref(storage: StorageLike | null): { paths: Set<string>; persisted: boolean } {
+  if (!storage) return { paths: new Set<string>(), persisted: false };
+  try {
+    const raw = storage.getItem("dufs_expanded_tree");
+    if (raw === null || raw === undefined) return { paths: new Set(["/"]), persisted: false };
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { paths: new Set(["/"]), persisted: false };
+    const next = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item === "string") next.add(normalizeDirPath(item));
+    }
+    return { paths: next, persisted: true };
+  } catch {
+    return { paths: new Set(["/"]), persisted: false };
+  }
+}
+
 function defaultTheme(storage: StorageLike | null): ThemeMode {
   try {
     const saved = storage?.getItem("dufs_theme");
@@ -299,6 +316,7 @@ export class WorkbenchStore {
   private listeners = new Set<() => void>();
   private navAbort: AbortController | null = null;
   private treeRefreshSeq = 0;
+  private hasPersistedExpandedTree: boolean;
   private state: WorkbenchState;
 
   constructor(options?: WorkbenchStoreOptions) {
@@ -325,6 +343,8 @@ export class WorkbenchStore {
     const savedView = this.storage?.getItem("dufs_view_mode");
     const savedPins = readJsonPref<string[]>(this.storage, "dufs_pinned_dirs", ["/"]);
     const savedCols = readJsonPref<Partial<DetailsColWidths>>(this.storage, "dufs_details_cols", {});
+    const expandedPref = readExpandedTreePref(this.storage);
+    this.hasPersistedExpandedTree = expandedPref.persisted;
     const theme = defaultTheme(this.storage);
 
     this.state = {
@@ -342,7 +362,7 @@ export class WorkbenchStore {
       inspectorWidth: readNumberPref(this.storage, "dufs_inspector_width", 320, INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH),
       detailsColWidths: clampDetailsColWidths(savedCols),
       pinnedDirs: savedPins.length > 0 ? savedPins.map(normalizeDirPath) : ["/"],
-      expandedTreePaths: new Set<string>(),
+      expandedTreePaths: expandedPref.paths,
       treeChildren: {},
       loadingTreePaths: new Set(),
       selection: { selectedNames: new Set(), focusedName: null, anchorName: null },
@@ -380,6 +400,11 @@ export class WorkbenchStore {
     }
   }
 
+  private persistExpandedTree(expanded: ReadonlySet<string>): void {
+    this.hasPersistedExpandedTree = true;
+    this.persist("dufs_expanded_tree", JSON.stringify([...expanded]));
+  }
+
   private applyThemeToDom(theme: ThemeMode): void {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.theme = theme;
@@ -409,7 +434,9 @@ export class WorkbenchStore {
       this.client.uriPrefix = boot.directory.uri_prefix;
       const treeChildren = this.seedTreeFromDirectory(boot.directory);
       const expandedTreePaths = new Set(this.state.expandedTreePaths);
-      if (boot.directory.href === "/") expandedTreePaths.add("/");
+      if (boot.directory.href === "/" && !this.hasPersistedExpandedTree) {
+        expandedTreePaths.add("/");
+      }
       this.setTitleFn(`Index of ${boot.directory.href} - dufs-webui`);
       this.emit({
         directory: boot.directory,
@@ -418,6 +445,7 @@ export class WorkbenchStore {
         pendingEntryOpen: null,
         errorBanner: null,
       });
+      this.hydrateMissingExpandedTree();
       return;
     }
 
@@ -452,7 +480,9 @@ export class WorkbenchStore {
 
       const treeChildren = this.seedTreeFromDirectory(dir);
       const expandedTreePaths = new Set(this.state.expandedTreePaths);
-      if (dir.href === "/") expandedTreePaths.add("/");
+      if (dir.href === "/" && !this.hasPersistedExpandedTree) {
+        expandedTreePaths.add("/");
+      }
       const visible = sortAndFilterEntries(dir.paths, this.state.sortKey, this.state.sortAsc, "");
       const focusTarget =
         options?.focusName && visible.some((e) => e.name === options.focusName) ? options.focusName : null;
@@ -476,6 +506,7 @@ export class WorkbenchStore {
         expandedTreePaths,
         selection,
       });
+      this.hydrateMissingExpandedTree();
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
       this.emit({
@@ -515,11 +546,13 @@ export class WorkbenchStore {
     const expanded = new Set(this.state.expandedTreePaths);
     if (expanded.has(dirHref)) {
       expanded.delete(dirHref);
+      this.persistExpandedTree(expanded);
       this.emit({ expandedTreePaths: expanded });
       return;
     }
 
     expanded.add(dirHref);
+    this.persistExpandedTree(expanded);
     if (this.state.treeChildren[dirHref]) {
       this.emit({ expandedTreePaths: expanded });
       return;
@@ -727,6 +760,68 @@ export class WorkbenchStore {
     this.emit({ transferSummary });
   }
 
+  private hydrateMissingExpandedTree(): void {
+    const targets = [...this.state.expandedTreePaths].filter(
+      (dirHref) => !this.state.treeChildren[dirHref] && !this.state.loadingTreePaths.has(dirHref),
+    );
+    this.fetchTreeBranches(targets, this.treeRefreshSeq, true);
+  }
+
+  private fetchTreeBranches(targets: readonly string[], seq: number, trackLoading: boolean): void {
+    if (targets.length === 0) return;
+
+    if (trackLoading) {
+      const loading = new Set(this.state.loadingTreePaths);
+      for (const dirHref of targets) loading.add(dirHref);
+      this.emit({ loadingTreePaths: loading });
+    }
+
+    for (const dirHref of targets) {
+      void this.client
+        .listDirectory(dirHref)
+        .then((dir) => {
+          const patch: Partial<WorkbenchState> = {};
+          if (trackLoading && this.state.loadingTreePaths.has(dirHref)) {
+            const nextLoading = new Set(this.state.loadingTreePaths);
+            nextLoading.delete(dirHref);
+            patch.loadingTreePaths = nextLoading;
+          }
+          if (seq === this.treeRefreshSeq && this.state.expandedTreePaths.has(dirHref)) {
+            patch.treeChildren = {
+              ...this.state.treeChildren,
+              [dirHref]: dir.paths.filter(isDirEntry),
+            };
+          }
+          if (Object.keys(patch).length > 0) this.emit(patch);
+        })
+        .catch((err) => {
+          const patch: Partial<WorkbenchState> = {};
+          if (trackLoading && this.state.loadingTreePaths.has(dirHref)) {
+            const nextLoading = new Set(this.state.loadingTreePaths);
+            nextLoading.delete(dirHref);
+            patch.loadingTreePaths = nextLoading;
+          }
+          if (
+            seq === this.treeRefreshSeq &&
+            err instanceof DufsApiError &&
+            (err.status === 401 || err.status === 403 || err.status === 404)
+          ) {
+            const nextExpanded = new Set(this.state.expandedTreePaths);
+            if (nextExpanded.delete(dirHref)) {
+              this.persistExpandedTree(nextExpanded);
+              patch.expandedTreePaths = nextExpanded;
+            }
+            if (dirHref in this.state.treeChildren) {
+              const updatedChildren = { ...this.state.treeChildren };
+              delete updatedChildren[dirHref];
+              patch.treeChildren = updatedChildren;
+            }
+          }
+          if (Object.keys(patch).length > 0) this.emit(patch);
+        });
+    }
+  }
+
   refreshExpandedTree(options?: { skipDir?: string }): void {
     const skipDir = options?.skipDir ? normalizeDirPath(options.skipDir) : null;
     const expanded = [...this.state.expandedTreePaths];
@@ -742,29 +837,7 @@ export class WorkbenchStore {
     if (targets.length === 0) return;
 
     const seq = ++this.treeRefreshSeq;
-    for (const dirHref of targets) {
-      void this.client
-        .listDirectory(dirHref)
-        .then((dir) => {
-          if (seq !== this.treeRefreshSeq || !this.state.expandedTreePaths.has(dirHref)) return;
-          this.emit({
-            treeChildren: {
-              ...this.state.treeChildren,
-              [dirHref]: dir.paths.filter(isDirEntry),
-            },
-          });
-        })
-        .catch((err) => {
-          if (seq !== this.treeRefreshSeq) return;
-          if (err instanceof DufsApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
-            const nextExpanded = new Set(this.state.expandedTreePaths);
-            nextExpanded.delete(dirHref);
-            const updatedChildren = { ...this.state.treeChildren };
-            delete updatedChildren[dirHref];
-            this.emit({ expandedTreePaths: nextExpanded, treeChildren: updatedChildren });
-          }
-        });
-    }
+    this.fetchTreeBranches(targets, seq, false);
   }
 
   updateEntryMetadata(updated: Entry): void {

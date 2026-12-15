@@ -122,6 +122,18 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     );
     expect(treeStillExpanded).toBe(true);
 
+    // Full page reload (Ctrl-R equivalent) while inside /datasets/ keeps Sidebar tree expanded
+    await chrome.cdp.send("Page.reload");
+    await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    expect(await chrome.evalJs<unknown>("window.__spaSentinel")).toBeUndefined();
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
+    await chrome.waitForSelector('[data-tree-dir="/runs/2026-12-09"]');
+    const treeExpandedAfterReload = await chrome.evalJs<boolean>(
+      `Boolean(document.querySelector('[data-tree-dir="/runs"]')) && Boolean(document.querySelector('[data-tree-dir="/runs/2026-12-09"]'))`,
+    );
+    expect(treeExpandedAfterReload).toBe(true);
+    await chrome.evalJs(`window.__spaSentinel = "alive";`);
+
     // Go back to "/" before continuing
     await chrome.pressKey("Backspace");
     await chrome.waitForSelector('[data-entry-name="alpha.txt"]');

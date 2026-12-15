@@ -417,6 +417,94 @@ describe("SelectionModel, sorting/filtering & WorkbenchStore", () => {
     expect(store.getState().treeChildren["/runs"]?.map((e) => e.name)).toEqual(["v2"]);
     expect(requests.filter((r) => r === "/runs/?json").length).toBe(1);
   });
+
+  test("persists expanded Sidebar tree across full reload on a subfolder, prunes missing paths, and preserves explicit root collapse", async () => {
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+
+    const makeIndexPayload = (href: string, dirs: string[]) => ({
+      href,
+      kind: "Index",
+      uri_prefix: "/sub/",
+      allow_upload: true,
+      allow_delete: true,
+      dir_exists: true,
+      auth: false,
+      user: null,
+      paths: dirs.map((name) => ({ path_type: "Dir" as const, name, mtime: 1000, size: 1 })),
+    });
+
+    const requests: string[] = [];
+    const transport: DufsTransport = {
+      async request(url) {
+        requests.push(url);
+        if (url === "/sub/?json") {
+          return new Response(JSON.stringify(makeIndexPayload("/", ["runs", "datasets"])), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url === "/sub/runs/?json") {
+          return new Response(JSON.stringify(makeIndexPayload("/runs", ["2026-12-09"])), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url === "/sub/stale/?json") {
+          return new Response("Not Found", { status: 404 });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    };
+
+    const store1 = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/sub/", transport }),
+      storage,
+      pushHistory: () => {},
+    });
+    await store1.hydrateFromBase64(encodeBase64Utf8(JSON.stringify(makeIndexPayload("/", ["runs", "datasets"]))));
+    await store1.toggleTreeExpand("/runs");
+    await store1.toggleTreeExpand("/stale");
+    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "[]")).toEqual(["/", "/runs", "/stale"]);
+
+    // Simulate full browser reload (Ctrl-R) on /datasets/ with a fresh WorkbenchStore + __INDEX_DATA__
+    requests.length = 0;
+    const reloaded = new WorkbenchStore({
+      client: new DufsClient({ transport }),
+      storage,
+      pushHistory: () => {},
+    });
+    await reloaded.hydrateFromBase64(encodeBase64Utf8(JSON.stringify(makeIndexPayload("/datasets", ["shards"]))));
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(requests.sort()).toEqual(["/sub/?json", "/sub/runs/?json", "/sub/stale/?json"]);
+    expect([...reloaded.getState().expandedTreePaths].sort()).toEqual(["/", "/runs"]);
+    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "[]").sort()).toEqual(["/", "/runs"]);
+    expect(reloaded.getState().treeChildren["/"]?.map((e) => e.name)).toEqual(["runs", "datasets"]);
+    expect(reloaded.getState().treeChildren["/runs"]?.map((e) => e.name)).toEqual(["2026-12-09"]);
+    expect(reloaded.getState().treeChildren["/datasets"]?.map((e) => e.name)).toEqual(["shards"]);
+    expect(reloaded.getState().loadingTreePaths.size).toBe(0);
+
+    // Explicitly collapsing root "/" persists and remains collapsed across reload
+    await reloaded.toggleTreeExpand("/");
+    await reloaded.toggleTreeExpand("/runs");
+    expect(JSON.parse(map.get("dufs_expanded_tree") ?? "null")).toEqual([]);
+
+    const collapsedReload = new WorkbenchStore({
+      client: new DufsClient({ transport }),
+      storage,
+      pushHistory: () => {},
+    });
+    requests.length = 0;
+    await collapsedReload.hydrateFromBase64(encodeBase64Utf8(JSON.stringify(makeIndexPayload("/", ["runs", "datasets"]))));
+    expect(collapsedReload.getState().expandedTreePaths.size).toBe(0);
+    expect(requests).toEqual([]);
+  });
 });
 
 import { computeVirtualGridRange, computeVirtualRowRange } from "../../src/lib/useVirtualRows";
