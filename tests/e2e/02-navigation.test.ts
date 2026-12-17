@@ -354,11 +354,11 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     expect(renderedRows).toBeGreaterThan(10);
     expect(renderedRows).toBeLessThan(80);
 
-    // Verify build-epoch version (0.1.<epoch>) and live favicon assets under root dufs
+    // Verify build version (0.1.0-<YYYYMMDD>.<sha>) and live favicon assets under root dufs
     const rootMetaVer = await chrome.evalJs<string>(
       `document.querySelector('meta[name="app-version"]')?.getAttribute('content') ?? ''`,
     );
-    expect(rootMetaVer).toMatch(/^0\.1\.\d{10,}$/);
+    expect(rootMetaVer).toMatch(/^0\.1\.0-\d{8}\.(?:[0-9a-f]{7,}|nogit)$/);
     const rootUiVer = await chrome.evalJs<string>(
       `document.querySelector('[data-testid="app-version"]')?.textContent?.trim() ?? ''`,
     );

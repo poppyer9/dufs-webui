@@ -36,7 +36,7 @@ Developer guide for [`dufs-webui`](README.md): high-level architecture, reposito
 
 - **Split-asset caching**: `dufs` keeps `index.html` in memory and serves HTML with `Cache-Control: no-cache`, while files under `__ASSETS_PREFIX__` are served from disk with `Cache-Control: public, max-age=31536000, immutable`. [scripts/postbuild.ts](scripts/postbuild.ts) rewrites Vite's `./assets/` references in `dist/index.html` to `__ASSETS_PREFIX__assets/` and checks that `__INDEX_DATA__` and `__APP_VERSION__` were handled cleanly.
 - **Subpath (`--path-prefix`) safety**: Relative chunk imports + `uri_prefix` path resolution in [src/api/dufsClient.ts](src/api/dufsClient.ts) ensure assets, history navigation, API calls, and downloads work behind reverse-proxy subpaths without rewriting `.js`/`.css` files.
-- **Build-epoch versioning**: [scripts/version.ts](scripts/version.ts) formats `0.1.<epoch>` into `__APP_VERSION__` (honoring `SOURCE_DATE_EPOCH` for reproducible builds) without dirtying `package.json`.
+- **Build versioning**: [scripts/version.ts](scripts/version.ts) formats `0.1.0-<YYYYMMDD>.<sha>` into `__APP_VERSION__` (honoring `SOURCE_DATE_EPOCH` for reproducible builds) without dirtying `package.json`.
 
 ## Repository Layout
 
@@ -52,7 +52,7 @@ Developer guide for [`dufs-webui`](README.md): high-level architecture, reposito
 | [src/editor/](src/editor/) | Pluggable `<EditorSurface />` monospace editor (`?edit` / Quick Look edit mode) |
 | [src/search/](src/search/) | Recursive `?q=` search modal |
 | [src/auth/](src/auth/) | Auth controls and `?tok` signed link generation |
-| [scripts/](scripts/) | Build post-processor ([`postbuild.ts`](scripts/postbuild.ts)), build epoch versioning ([`version.ts`](scripts/version.ts)), demo screenshot ([`demo_screen.sh`](scripts/demo_screen.sh)) |
+| [scripts/](scripts/) | Build post-processor ([`postbuild.ts`](scripts/postbuild.ts)), build versioning ([`version.ts`](scripts/version.ts)), demo screenshot ([`demo_screen.sh`](scripts/demo_screen.sh)) |
 | [src/demo/](src/demo/) | In-memory `DemoDufsTransport` & seed workspace (bundled only in `build:demo` for GitHub Pages) |
 | [tests/](tests/) | Unit tests (`tests/unit`) and live `dufs` + headless Chrome CDP E2E tests (`tests/e2e`) |
 

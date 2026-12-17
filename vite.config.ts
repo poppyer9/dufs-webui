@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import pkg from "./package.json" with { type: "json" };
 import { formatBuildVersion } from "./scripts/version.ts";
 
-const buildVersion = formatBuildVersion(pkg.version);
+const buildVersion = formatBuildVersion(pkg.version, { cwd: import.meta.dirname });
 
 export default defineConfig(({ mode }) => ({
   plugins: [

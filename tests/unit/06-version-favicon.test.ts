@@ -1,19 +1,48 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { rewriteDistHtml } from "../../scripts/postbuild";
-import { formatBuildVersion, resolveBuildEpoch } from "../../scripts/version";
+import {
+  formatBuildDate,
+  formatBuildVersion,
+  resolveBuildEpoch,
+  resolveGitSha,
+} from "../../scripts/version";
 
-describe("Build-epoch versioning (0.1.<epoch>)", () => {
-  test("formats major.minor.<epoch> from package base version and unix epoch seconds", () => {
-    expect(formatBuildVersion("0.1.0", 1765422600)).toBe("0.1.1765422600");
-    expect(formatBuildVersion("0.1.99", 1765422600.9)).toBe("0.1.1765422600");
-    expect(() => formatBuildVersion("invalid", 1765422600)).toThrow();
-    expect(() => formatBuildVersion("0.1.0", -1)).toThrow();
+const REPO_ROOT = resolve(import.meta.dirname, "../..");
+
+describe("Build versioning (0.1.0-<date>.<sha>)", () => {
+  test("formats <major>.<minor>.<patch>-<YYYYMMDD>.<sha> from base version, epoch, and sha", () => {
+    expect(formatBuildVersion("0.1.0", { epochSeconds: 1765422600, sha: "3f52943" })).toBe(
+      "0.1.0-20251211.3f52943",
+    );
+    expect(
+      formatBuildVersion("0.1.0-alpha.1+build", { epochSeconds: 1765422600.9, sha: "ABC1234" }),
+    ).toBe("0.1.0-20251211.abc1234");
+    expect(() => formatBuildVersion("invalid", { epochSeconds: 1765422600, sha: "3f52943" })).toThrow();
+    expect(() => formatBuildVersion("0.1.0", { epochSeconds: -1, sha: "3f52943" })).toThrow();
+    expect(() => formatBuildVersion("0.1.0", { epochSeconds: 1765422600, sha: "bad/sha" })).toThrow();
   });
 
-  test("resolves SOURCE_DATE_EPOCH when valid and falls back to nowMs otherwise", () => {
+  test("resolves SOURCE_DATE_EPOCH and formats UTC YYYYMMDD date", () => {
     expect(resolveBuildEpoch({ SOURCE_DATE_EPOCH: "1765422700" }, 1_800_000_000_000)).toBe(1765422700);
     expect(resolveBuildEpoch({}, 1_765_422_800_500)).toBe(1765422800);
     expect(() => resolveBuildEpoch({ SOURCE_DATE_EPOCH: "not-a-number" }, 1_765_422_800_000)).toThrow();
+    expect(formatBuildDate(1765422600)).toBe("20251211");
+    expect(() => formatBuildDate(-1)).toThrow();
+  });
+
+  test("resolves short git SHA in repo and falls back to GITHUB_SHA or nogit outside git", () => {
+    expect(resolveGitSha(REPO_ROOT)).toMatch(/^[0-9a-f]{7,}$/);
+
+    const nonGitDir = mkdtempSync(join(tmpdir(), "dufs-webui-nogit-"));
+    try {
+      expect(resolveGitSha(nonGitDir, { GITHUB_SHA: "3f52943abcdef1234567890" })).toBe("3f52943");
+      expect(resolveGitSha(nonGitDir, {})).toBe("nogit");
+    } finally {
+      rmSync(nonGitDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -21,7 +50,7 @@ describe("postbuild favicon and version placeholder enforcement", () => {
   test("rewrites hashed favicon assets to __ASSETS_PREFIX__assets/ and rejects unreplaced __APP_VERSION__", () => {
     const html = [
       '<!doctype html><html><head>',
-      '<meta name="app-version" content="0.1.1765422600" />',
+      '<meta name="app-version" content="0.1.0-20251211.3f52943" />',
       '<link rel="icon" type="image/png" sizes="128x128" href="./assets/favicon-abc123.png" />',
       '<link rel="icon" type="image/x-icon" href="./assets/favicon-def456.ico" />',
       '<script type="module" crossorigin src="/assets/index-abc123.js"></script>',
@@ -31,7 +60,7 @@ describe("postbuild favicon and version placeholder enforcement", () => {
     expect(out).toContain('href="__ASSETS_PREFIX__assets/favicon-abc123.png"');
     expect(out).toContain('href="__ASSETS_PREFIX__assets/favicon-def456.ico"');
 
-    const unreplacedVersion = html.replace("0.1.1765422600", "__APP_VERSION__");
+    const unreplacedVersion = html.replace("0.1.0-20251211.3f52943", "__APP_VERSION__");
     expect(() => rewriteDistHtml(unreplacedVersion)).toThrow();
   });
 });
