@@ -21,7 +21,17 @@ Desktop-style self-hosted file manager and remote file previewer with dark/light
 
 ## Quick Start (`dufs --assets`)
 
-Requires [`dufs`](https://github.com/sigoden/dufs) `>= 0.47` and [Bun](https://bun.sh/):
+Requires [`dufs`](https://github.com/sigoden/dufs) `>= 0.47`:
+
+```bash
+# Run directly via npm (no build step)
+npx dufs-webui /path/to/serve -A
+
+# Or pass the prebuilt assets path to dufs yourself
+dufs /path/to/serve -A --assets "$(npx dufs-webui --assets-dir)"
+```
+
+Or build from source with [Bun](https://bun.sh/):
 
 ```bash
 bun install

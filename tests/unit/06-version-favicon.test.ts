@@ -7,6 +7,7 @@ import {
   formatBuildDate,
   formatBuildVersion,
   resolveBuildEpoch,
+  resolveExactGitTags,
   resolveGitSha,
 } from "../../scripts/version";
 
@@ -40,6 +41,38 @@ describe("Build versioning (0.1.0-<date>.<sha>)", () => {
     try {
       expect(resolveGitSha(nonGitDir, { GITHUB_SHA: "3f52943abcdef1234567890" })).toBe("3f52943");
       expect(resolveGitSha(nonGitDir, {})).toBe("nogit");
+    } finally {
+      rmSync(nonGitDir, { recursive: true, force: true });
+    }
+  });
+
+  test("returns clean semver on exact v<ver> tag and dev suffix otherwise", () => {
+    expect(
+      formatBuildVersion("0.1.0", {
+        epochSeconds: 1765422600,
+        sha: "3f52943",
+        exactTags: ["v0.1.0"],
+      }),
+    ).toBe("0.1.0");
+    expect(
+      formatBuildVersion("0.1.0", {
+        epochSeconds: 1765422600,
+        sha: "3f52943",
+        exactTags: ["v0.2.0"],
+      }),
+    ).toBe("0.1.0-20251211.3f52943");
+
+    const nonGitDir = mkdtempSync(join(tmpdir(), "dufs-webui-tag-"));
+    try {
+      expect(
+        resolveExactGitTags(nonGitDir, { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v0.1.0" }),
+      ).toEqual(["v0.1.0"]);
+      expect(
+        formatBuildVersion("0.1.0", {
+          cwd: nonGitDir,
+          env: { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v0.1.0" },
+        }),
+      ).toBe("0.1.0");
     } finally {
       rmSync(nonGitDir, { recursive: true, force: true });
     }

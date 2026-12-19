@@ -1,29 +1,65 @@
 {
   "name": "dufs-webui",
   "version": "0.1.0",
-  "private": true,
+  "description": "Modern desktop-style web UI and custom --assets theme for dufs (>= 0.47)",
   "license": "MIT",
   "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./dist/*": "./dist/*"
+  },
+  "bin": {
+    "dufs-webui": "./bin/dufs-webui.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "index.js",
+    "index.d.ts"
+  ],
+  "keywords": [
+    "dufs",
+    "file-manager",
+    "webdav",
+    "webui",
+    "self-hosted",
+    "file-server"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/poppyer9/dufs-webui.git"
+  },
+  "homepage": "https://poppyer9.github.io/dufs-webui/",
+  "bugs": {
+    "url": "https://github.com/poppyer9/dufs-webui/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build && bun scripts/postbuild.ts",
     "build:demo": "vite build --mode demo",
     "typecheck": "tsc --noEmit",
     "test": "bun test tests/unit",
-    "test:e2e": "bun test tests/e2e"
-  },
-  "dependencies": {
-    "dompurify": "3.5.0",
-    "highlight.js": "10.7.3",
-    "lucide-react": "1.59.0",
-    "marked": "18.0.5",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "test:e2e": "bun test tests/e2e",
+    "prepublishOnly": "bun run typecheck && bun run test && bun run build"
   },
   "devDependencies": {
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
+    "dompurify": "3.5.0",
+    "highlight.js": "10.7.3",
+    "lucide-react": "1.59.0",
+    "marked": "18.0.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "5.9.3",
     "vite": "8.3.4"
   }

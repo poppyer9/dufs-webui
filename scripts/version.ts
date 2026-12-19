@@ -54,14 +54,48 @@ export function resolveGitSha(
   return "nogit";
 }
 
+/**
+ * Resolve exact Git tags pointing at `HEAD`, falling back to `GITHUB_REF_NAME` when building a tag in CI.
+ */
+export function resolveExactGitTags(
+  cwd: string = process.cwd(),
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const tags = new Set<string>();
+  try {
+    const out = execFileSync("git", ["tag", "--points-at", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (out) {
+      for (const line of out.split(/\r?\n/)) {
+        const tag = line.trim();
+        if (tag) tags.add(tag);
+      }
+    }
+  } catch {
+    // Ignore when building outside a git checkout
+  }
+  if (env.GITHUB_REF_TYPE === "tag") {
+    const refName = env.GITHUB_REF_NAME?.trim();
+    if (refName) tags.add(refName);
+  }
+  return [...tags];
+}
+
 export interface BuildVersionOptions {
   epochSeconds?: number;
   sha?: string;
   cwd?: string;
+  exactTags?: string[];
+  env?: Record<string, string | undefined>;
 }
 
 /**
- * Format a build version as `<major>.<minor>.<patch>-<YYYYMMDD>.<sha>` from a base semver string.
+ * Format a build version from a base semver string:
+ * - Exact release tag (`v<major>.<minor>.<patch>` on `HEAD`): `<major>.<minor>.<patch>`
+ * - Dev build: `<major>.<minor>.<patch>-<YYYYMMDD>.<sha>`
  */
 export function formatBuildVersion(
   baseVersion: string,
@@ -71,11 +105,19 @@ export function formatBuildVersion(
   if (!match) {
     throw new Error(`Invalid base version: ${baseVersion}`);
   }
-  const epochSeconds = options.epochSeconds ?? resolveBuildEpoch();
+  const cleanBase = match[1];
+  const exactTags =
+    options.exactTags ??
+    (options.sha !== undefined ? [] : resolveExactGitTags(options.cwd, options.env));
+  if (exactTags.includes(`v${cleanBase}`)) {
+    return cleanBase;
+  }
+
+  const epochSeconds = options.epochSeconds ?? resolveBuildEpoch(options.env);
   const date = formatBuildDate(epochSeconds);
-  const sha = (options.sha ?? resolveGitSha(options.cwd)).trim().toLowerCase();
+  const sha = (options.sha ?? resolveGitSha(options.cwd, options.env)).trim().toLowerCase();
   if (!/^[0-9a-z-]+$/.test(sha)) {
     throw new Error(`Invalid build sha: ${sha}`);
   }
-  return `${match[1]}-${date}.${sha}`;
+  return `${cleanBase}-${date}.${sha}`;
 }
