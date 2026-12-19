@@ -9,6 +9,9 @@ Desktop-style self-hosted file manager and remote file previewer with dark/light
   <a href="https://poppyer9.github.io/dufs-webui/">
     <img src="https://img.shields.io/badge/%E2%96%B6%20TRY%20LIVE%20DEMO-2563eb?style=for-the-badge" alt="Try Live Demo" />
   </a>
+  <a href="https://www.npmjs.com/package/dufs-webui">
+    <img src="https://img.shields.io/npm/v/dufs-webui?style=for-the-badge&logo=npm&logoColor=white&color=cb3837" alt="npm version" />
+  </a>
 </p>
 
 [![dufs-webui dark-mode file manager UI for dufs showing folder tree, file list, and live JSON preview](docs/assets/workbench-demo.png)](https://poppyer9.github.io/dufs-webui/)
