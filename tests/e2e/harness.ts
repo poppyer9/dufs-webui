@@ -62,6 +62,7 @@ export interface DufsInstanceOptions {
   allowDelete?: boolean;
   allowSearch?: boolean;
   allowArchive?: boolean;
+  enableCors?: boolean;
   pathPrefix?: string;
   authRules?: string[];
   assetsDir?: string;
@@ -92,6 +93,7 @@ export async function startDufsServer(opts: DufsInstanceOptions): Promise<DufsIn
   if (opts.allowDelete) args.push("--allow-delete");
   if (opts.allowSearch) args.push("--allow-search");
   if (opts.allowArchive) args.push("--allow-archive");
+  if (opts.enableCors) args.push("--enable-cors");
   if (opts.pathPrefix) {
     args.push("--path-prefix", opts.pathPrefix.replace(/^\/+|\/+$/g, ""));
   }

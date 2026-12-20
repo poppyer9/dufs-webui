@@ -37,9 +37,14 @@ import { Sidebar } from "./components/Sidebar";
 import { TokenCache } from "./dnd/tokenCache";
 import {
   DUFS_DRAG_MIME,
+  clearActiveLocalDrag,
+  collectCrossInstanceDropFiles,
   collectDroppedFiles,
   executeInternalDrop,
+  extractDroppedRemoteUrls,
   hasInternalDragType,
+  isSameInstanceDragPayload,
+  parseInternalDragPayload,
   type DropIntentPreview,
 } from "./dnd/entryDragDrop";
 import {
@@ -231,7 +236,10 @@ export function App({ store }: { store: WorkbenchStore }) {
   }, [store, transferSnapshot]);
 
   useEffect(() => {
-    const clearIntent = () => setDropIntent(null);
+    const clearIntent = () => {
+      clearActiveLocalDrag();
+      setDropIntent(null);
+    };
     window.addEventListener("dragend", clearIntent);
     window.addEventListener("drop", clearIntent);
     return () => {
@@ -477,47 +485,94 @@ export function App({ store }: { store: WorkbenchStore }) {
 
   const handleDropOnDir = useCallback(
     async (e: React.DragEvent, destDir: string, opts?: { isDirectoryPaneBackground?: boolean }) => {
+      clearActiveLocalDrag();
       setDropIntent(null);
+      const normDest = normalizeDirPath(destDir);
+      const curDir = store.getState().directory;
+
       if (hasInternalDragType(e.dataTransfer)) {
         const rawPayload = e.dataTransfer.getData(DUFS_DRAG_MIME);
-        const normDest = normalizeDirPath(destDir);
-        const curDir = store.getState().directory;
-        if (opts?.isDirectoryPaneBackground && normDest === curDir.href) {
+        const parsed = parseInternalDragPayload(rawPayload);
+        if (!parsed) return;
+
+        const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
+        if (isSameInstanceDragPayload(parsed, currentOrigin, store.client.uriPrefix)) {
+          const copyModifier = e.ctrlKey || e.altKey;
+          if (opts?.isDirectoryPaneBackground && parsed.sourceDir === normDest && !copyModifier) {
+            return;
+          }
+          store.setErrorBanner(null);
+          try {
+            const isSameSourceDir = parsed.sourceDir === curDir.href;
+            const result = await executeInternalDrop({
+              client: store.client,
+              rawPayload,
+              destDir: normDest,
+              copyModifier,
+              sourceEntriesLookup: isSameSourceDir ? curDir.paths : undefined,
+              sourceDirectoryPerms: isSameSourceDir
+                ? { allow_upload: curDir.allow_upload, allow_delete: curDir.allow_delete }
+                : undefined,
+              resolveConflict: askConflictDecision,
+            });
+            if (!result.handled || result.noOp) return;
+            await store.refresh({ refreshTree: true });
+            showNotice(
+              `${result.mode === "cut" ? "Moved" : "Copied"} ${result.completed} ${result.completed === 1 ? "item" : "items"}` +
+                (result.skipped > 0 ? ` (${result.skipped} skipped)` : ""),
+            );
+          } catch (err) {
+            if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
+              await store.refresh({ refreshTree: true });
+            }
+            if (!(err instanceof ConflictCancelledError)) {
+              store.setErrorBanner(formatDufsErrorMessage(err));
+            }
+          }
+          return;
+        }
+
+        // Cross-instance dufs-webui drop (e.g. another port/origin): fetch from source and upload to target
+        if (normDest === curDir.href && !curDir.allow_upload) {
+          store.setErrorBanner("Uploads are disabled for this directory.");
           return;
         }
         store.setErrorBanner(null);
+        showNotice(
+          `Fetching ${parsed.entries.length} ${parsed.entries.length === 1 ? "item" : "items"} from ${parsed.origin ?? "remote instance"}…`,
+        );
         try {
-          const result = await executeInternalDrop({
-            client: store.client,
-            rawPayload,
-            destDir: normDest,
-            copyModifier: e.ctrlKey || e.altKey,
-            sourceEntriesLookup: curDir.paths,
-            sourceDirectoryPerms: { allow_upload: curDir.allow_upload, allow_delete: curDir.allow_delete },
-            resolveConflict: askConflictDecision,
-          });
-          if (!result.handled || result.noOp) return;
-          await store.refresh({ refreshTree: true });
-          showNotice(
-            `${result.mode === "cut" ? "Moved" : "Copied"} ${result.completed} ${result.completed === 1 ? "item" : "items"}` +
-              (result.skipped > 0 ? ` (${result.skipped} skipped)` : ""),
-          );
+          const collected = await collectCrossInstanceDropFiles({ payload: parsed });
+          if (collected.files.length === 0 && collected.emptyDirs.length === 0) return;
+          await enqueueUploadBatch(normDest, collected.files, collected.emptyDirs);
         } catch (err) {
-          if (err instanceof ConflictCancelledError || err instanceof DufsApiError) {
-            await store.refresh({ refreshTree: true });
-          }
-          if (!(err instanceof ConflictCancelledError)) {
-            store.setErrorBanner(formatDufsErrorMessage(err));
-          }
+          store.setErrorBanner(formatDufsErrorMessage(err));
         }
         return;
       }
 
       const collected = await collectDroppedFiles(e.dataTransfer);
-      if (collected.files.length === 0 && collected.emptyDirs.length === 0) {
+      if (collected.files.length > 0 || collected.emptyDirs.length > 0) {
+        await enqueueUploadBatch(normDest, collected.files, collected.emptyDirs);
         return;
       }
-      await enqueueUploadBatch(destDir, collected.files, collected.emptyDirs);
+
+      // Cross-process browser drop (e.g. separate Firefox profile/instance where custom MIME is stripped)
+      const remoteUrls = extractDroppedRemoteUrls(e.dataTransfer);
+      if (remoteUrls.length === 0) return;
+      if (normDest === curDir.href && !curDir.allow_upload) {
+        store.setErrorBanner("Uploads are disabled for this directory.");
+        return;
+      }
+      store.setErrorBanner(null);
+      showNotice(`Fetching ${remoteUrls.length} ${remoteUrls.length === 1 ? "item" : "items"}…`);
+      try {
+        const fetched = await collectCrossInstanceDropFiles({ remoteUrls });
+        if (fetched.files.length === 0 && fetched.emptyDirs.length === 0) return;
+        await enqueueUploadBatch(normDest, fetched.files, fetched.emptyDirs);
+      } catch (err) {
+        store.setErrorBanner(formatDufsErrorMessage(err));
+      }
     },
     [askConflictDecision, enqueueUploadBatch, showNotice, store],
   );

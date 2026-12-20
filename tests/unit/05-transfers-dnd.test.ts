@@ -5,8 +5,14 @@ import {
   DUFS_DRAG_MIME,
   applyEntryDragStart,
   buildDragOutData,
+  clearActiveLocalDrag,
+  collectCrossInstanceDropFiles,
   collectDroppedFiles,
+  createFolderDropHandlers,
   executeInternalDrop,
+  extractDroppedRemoteUrls,
+  isSameInstanceDragPayload,
+  parseInternalDragPayload,
   readAllDirectoryEntries,
 } from "../../src/dnd/entryDragDrop";
 import {
@@ -103,8 +109,16 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
       tokenCache: cache,
     });
     expect(JSON.parse(single.internalJson)).toEqual({
+      origin: "http://127.0.0.1:5000",
+      uriPrefix: "/sub/",
       sourceDir: "/work",
-      entries: [{ name: "report:2026.log", path_type: "File" }],
+      entries: [
+        {
+          name: "report:2026.log",
+          path_type: "File",
+          downloadUrl: "http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report",
+        },
+      ],
     });
     expect(single.uriList).toBe("http://127.0.0.1:5000/sub/work/report%3A2026.log?token=tok-report\r\n");
     expect(single.mozUrl).toBe(
@@ -315,6 +329,113 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     });
     expect(moveRes).toEqual({ handled: true, noOp: false, completed: 1, skipped: 0, mode: "cut" });
     expect(requests.some((r) => r.method === "MOVE" && r.url === "/src/notes.txt")).toBe(true);
+  });
+
+  test("cross-instance DnD: detects origin/uriPrefix mismatch, allows cross-window folder drops, parses remote URLs, and fetches cross-origin files/folders with CORS guidance", async () => {
+    clearActiveLocalDrag();
+    const sameOrigin = parseInternalDragPayload(
+      JSON.stringify({
+        origin: "http://127.0.0.1:5000",
+        uriPrefix: "/",
+        sourceDir: "/a",
+        entries: [{ name: "hello.txt", path_type: "File", downloadUrl: "http://127.0.0.1:5000/a/hello.txt" }],
+      }),
+    )!;
+    expect(isSameInstanceDragPayload(sameOrigin, "http://127.0.0.1:5000", "/")).toBe(true);
+    expect(isSameInstanceDragPayload(sameOrigin, "http://127.0.0.1:5001", "/")).toBe(false);
+    expect(isSameInstanceDragPayload(sameOrigin, "http://127.0.0.1:5000", "/sub/")).toBe(false);
+
+    // Cross-window drag (no activeLocalDragDir) onto current dir is allowed (not blocked as same-dir move)
+    const dt = { types: [DUFS_DRAG_MIME], dropEffect: "" };
+    let highlighted = false;
+    const handlers = createFolderDropHandlers({
+      destDir: "/dest",
+      currentDir: "/dest",
+      onHighlight: (active) => {
+        highlighted = active;
+      },
+      onDropOnDir: () => {},
+    });
+    handlers.onDragOver({
+      preventDefault() {},
+      stopPropagation() {},
+      ctrlKey: false,
+      altKey: false,
+      dataTransfer: dt,
+    } as unknown as React.DragEvent);
+    expect(dt.dropEffect).toBe("move");
+    expect(highlighted).toBe(true);
+
+    // extractDroppedRemoteUrls prefers text/x-moz-url titles and falls back to text/uri-list
+    const mozUrls = extractDroppedRemoteUrls({
+      getData(type: string) {
+        if (type === "text/x-moz-url") {
+          return "http://127.0.0.1:5000/a/foo.txt\nfoo.txt\nhttp://127.0.0.1:5000/a/sub/?zip\nsub.zip";
+        }
+        return "";
+      },
+    });
+    expect(mozUrls).toEqual([
+      { url: "http://127.0.0.1:5000/a/foo.txt", fileName: "foo.txt" },
+      { url: "http://127.0.0.1:5000/a/sub/?zip", fileName: "sub.zip" },
+    ]);
+
+    const uriOnly = extractDroppedRemoteUrls({
+      getData(type: string) {
+        if (type === "text/uri-list") {
+          return "# comment\r\nhttp://127.0.0.1:5000/a/hello%20world.txt\r\n";
+        }
+        return "";
+      },
+    });
+    expect(uriOnly).toEqual([{ url: "http://127.0.0.1:5000/a/hello%20world.txt", fileName: "hello world.txt" }]);
+
+    // collectCrossInstanceDropFiles recursively fetches files + folders from remote dufs
+    const remotePayload = parseInternalDragPayload(
+      JSON.stringify({
+        origin: "http://127.0.0.1:5000",
+        uriPrefix: "/",
+        sourceDir: "/src",
+        entries: [
+          { name: "doc.txt", path_type: "File", downloadUrl: "http://127.0.0.1:5000/src/doc.txt" },
+          { name: "bundle", path_type: "Dir", downloadUrl: "http://127.0.0.1:5000/src/bundle/?zip" },
+        ],
+      }),
+    )!;
+    const mockFetch = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === "http://127.0.0.1:5000/src/doc.txt") return new Response("doc-body", { status: 200 });
+      if (u === "http://127.0.0.1:5000/src/bundle/?json") {
+        return new Response(
+          JSON.stringify({
+            paths: [
+              { name: "inside.txt", path_type: "File" },
+              { name: "empty", path_type: "Dir" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u === "http://127.0.0.1:5000/src/bundle/inside.txt") return new Response("inside-body", { status: 200 });
+      if (u === "http://127.0.0.1:5000/src/bundle/empty/?json") {
+        return new Response(JSON.stringify({ paths: [] }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const collected = await collectCrossInstanceDropFiles({ payload: remotePayload, fetchImpl: mockFetch });
+    expect(collected.files.map((f) => f.relativePath)).toEqual(["doc.txt", "bundle/inside.txt"]);
+    expect(await collected.files[0].file.text()).toBe("doc-body");
+    expect(await collected.files[1].file.text()).toBe("inside-body");
+    expect(collected.emptyDirs).toEqual(["bundle/empty"]);
+
+    // CORS TypeError produces actionable --enable-cors guidance
+    const corsFailFetch = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch;
+    await expect(
+      collectCrossInstanceDropFiles({ payload: remotePayload, fetchImpl: corsFailFetch }),
+    ).rejects.toThrow("--enable-cors");
   });
 });
 

@@ -5,6 +5,7 @@ import type { TokenCache } from "../dnd/tokenCache";
 import {
   applyEntryDragStart,
   createFolderDropHandlers,
+  getActiveLocalDragDir,
   hasInternalDragType,
   type DropIntentPreview,
 } from "../dnd/entryDragDrop";
@@ -525,11 +526,22 @@ export function DirectoryPane({
           if (!onDropOnDir) return;
           e.preventDefault();
           const internal = hasInternalDragType(e.dataTransfer);
-          const allowExternal = !internal && state.directory.allow_upload;
-          e.dataTransfer.dropEffect = allowExternal ? "copy" : "none";
-          if (allowExternal && !uploadDropzoneActive) {
-            setUploadDropzoneActive(true);
-            onDropIntentChange?.({ kind: "external-upload", destDir: state.directory.href });
+          const localDragDir = getActiveLocalDragDir();
+          const isSameWindowSelfDrop = internal && localDragDir !== null && localDragDir === state.directory.href;
+          const allowDrop = !isSameWindowSelfDrop && state.directory.allow_upload;
+          const isCopy = e.ctrlKey || e.altKey;
+          e.dataTransfer.dropEffect = allowDrop ? (internal ? (isCopy ? "copy" : "move") : "copy") : "none";
+          if (allowDrop) {
+            if (!uploadDropzoneActive) {
+              setUploadDropzoneActive(true);
+            }
+            onDropIntentChange?.({
+              kind: internal ? (isCopy ? "internal-copy" : "internal-move") : "external-upload",
+              destDir: state.directory.href,
+            });
+          } else if (uploadDropzoneActive) {
+            setUploadDropzoneActive(false);
+            onDropIntentChange?.(null);
           }
         }}
         onDragLeave={(e) => {

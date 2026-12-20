@@ -12,9 +12,11 @@ import {
 
 describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops, and Transfer Drawer", () => {
   let rwDir: string;
+  let rwSourceDir: string;
   let authDir: string;
   let localDropRoot: string;
   let dufsRw: DufsInstance;
+  let dufsRwSource: DufsInstance;
   let dufsAuth: DufsInstance;
   let chrome: ChromeSession;
 
@@ -25,8 +27,14 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
 
     fs.mkdirSync(SCRATCH_E2E_DIR, { recursive: true });
     rwDir = fs.mkdtempSync(path.join(SCRATCH_E2E_DIR, "fixture-05-rw-"));
+    rwSourceDir = fs.mkdtempSync(path.join(SCRATCH_E2E_DIR, "fixture-05-src-"));
     authDir = fs.mkdtempSync(path.join(SCRATCH_E2E_DIR, "fixture-05-auth-"));
     localDropRoot = fs.mkdtempSync(path.join(SCRATCH_E2E_DIR, "local-drop-05-"));
+
+    // Secondary dufs instance fixture (different port, CORS enabled) for cross-instance DnD
+    fs.writeFileSync(path.join(rwSourceDir, "from-port-a.txt"), "payload from port A\n");
+    fs.mkdirSync(path.join(rwSourceDir, "remote-dir"), { recursive: true });
+    fs.writeFileSync(path.join(rwSourceDir, "remote-dir", "nested.txt"), "nested from port A\n");
 
     // Read-write fixture
     fs.writeFileSync(path.join(rwDir, "alpha.txt"), "alpha payload\n");
@@ -46,6 +54,7 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
     fs.writeFileSync(path.join(authDir, "archive-dir", "item.txt"), "zipped item\n");
 
     dufsRw = await startDufsServer({ serveDir: rwDir, allowAll: true });
+    dufsRwSource = await startDufsServer({ serveDir: rwSourceDir, allowAll: true, enableCors: true });
     dufsAuth = await startDufsServer({
       serveDir: authDir,
       allowArchive: true,
@@ -58,8 +67,10 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
   afterAll(async () => {
     await chrome?.close();
     await dufsRw?.stop();
+    await dufsRwSource?.stop();
     await dufsAuth?.stop();
     if (rwDir) fs.rmSync(rwDir, { recursive: true, force: true });
+    if (rwSourceDir) fs.rmSync(rwSourceDir, { recursive: true, force: true });
     if (authDir) fs.rmSync(authDir, { recursive: true, force: true });
     if (localDropRoot) fs.rmSync(localDropRoot, { recursive: true, force: true });
   });
@@ -145,7 +156,8 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
       expect(lines.length).toBe(2);
       expect(lines.every((u) => u.includes("?token="))).toBe(true);
       expect(multiDrag.plainText).toBe(lines.join("\n"));
-      expect(multiDrag.mozUrl).toBe(`${lines[0]}\nreport:v2.txt\n${lines[1]}\nnotes.txt`);
+      const expectedNames = lines.map((u) => (u.includes("notes.txt") ? "notes.txt" : "report:v2.txt"));
+      expect(multiDrag.mozUrl).toBe(`${lines[0]}\n${expectedNames[0]}\n${lines[1]}\n${expectedNames[1]}`);
       expect(multiDrag.types.indexOf("text/x-moz-url")).toBeLessThan(
         multiDrag.types.indexOf("application/x-dufs-entries"),
       );
@@ -320,6 +332,86 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
     );
     await chrome.waitForSelector('[data-testid="transfer-status-pill"][data-collapsed="true"]');
 
+    expect(chrome.exceptions).toEqual([]);
+  }, 45_000);
+
+  test("cross-instance drag-and-drop between two dufs ports transfers files and folders into target Transfer Drawer", async () => {
+    // 1. Capture real dragstart payload from source dufs instance (port A)
+    await chrome.navigate(dufsRwSource.baseUrl);
+    await chrome.waitForSelector('[data-entry-name="from-port-a.txt"]');
+    await chrome.clickSelector('[data-entry-name="from-port-a.txt"]');
+    await chrome.clickSelector('[data-entry-name="remote-dir"]', { modifiers: 2 });
+
+    const dragPayload = await chrome.evalJs<{
+      internal: string;
+      mozUrl: string;
+      uriList: string;
+      plainText: string;
+    }>(`(() => {
+      const row = document.querySelector('[data-entry-name="remote-dir"]');
+      const dt = new DataTransfer();
+      row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return {
+        internal: dt.getData('application/x-dufs-entries'),
+        mozUrl: dt.getData('text/x-moz-url'),
+        uriList: dt.getData('text/uri-list'),
+        plainText: dt.getData('text/plain'),
+      };
+    })()`);
+
+    expect(JSON.parse(dragPayload.internal).origin).toBe(`http://127.0.0.1:${dufsRwSource.port}`);
+
+    // 2. Drop onto target dufs instance (port B) Directory Pane background
+    await chrome.navigate(dufsRw.baseUrl);
+    await chrome.waitForSelector('[data-testid="directory-scroll"]');
+
+    await chrome.evalJs(`(() => {
+      const scroll = document.querySelector('[data-testid="directory-scroll"]');
+      const dt = new DataTransfer();
+      dt.setData('text/x-moz-url', ${JSON.stringify(dragPayload.mozUrl)});
+      dt.setData('text/uri-list', ${JSON.stringify(dragPayload.uriList)});
+      dt.setData('text/plain', ${JSON.stringify(dragPayload.plainText)});
+      dt.setData('application/x-dufs-entries', ${JSON.stringify(dragPayload.internal)});
+      scroll.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await chrome.waitForSelector('[data-testid="directory-scroll"][data-upload-dropzone="true"]');
+
+    await chrome.evalJs(`(() => {
+      const scroll = document.querySelector('[data-testid="directory-scroll"]');
+      const dt = new DataTransfer();
+      dt.setData('text/x-moz-url', ${JSON.stringify(dragPayload.mozUrl)});
+      dt.setData('text/uri-list', ${JSON.stringify(dragPayload.uriList)});
+      dt.setData('text/plain', ${JSON.stringify(dragPayload.plainText)});
+      dt.setData('application/x-dufs-entries', ${JSON.stringify(dragPayload.internal)});
+      scroll.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+
+    await chrome.waitFor(
+      async () =>
+        fs.existsSync(path.join(rwDir, "from-port-a.txt")) &&
+        fs.existsSync(path.join(rwDir, "remote-dir", "nested.txt")),
+      10_000,
+    );
+    expect(fs.readFileSync(path.join(rwDir, "from-port-a.txt"), "utf8")).toBe("payload from port A\n");
+    expect(fs.readFileSync(path.join(rwDir, "remote-dir", "nested.txt"), "utf8")).toBe("nested from port A\n");
+    // Source instance files remain intact (cross-instance drop is a copy, never a move)
+    expect(fs.existsSync(path.join(rwSourceDir, "from-port-a.txt"))).toBe(true);
+
+    // 3. Cross-process browser drop (only text/x-moz-url + text/uri-list, no custom MIME) into /inbox
+    await chrome.dblClickSelector('[data-entry-name="inbox"]');
+    await chrome.waitFor(() => chrome.evalJs<boolean>(`location.pathname.endsWith("/inbox/")`));
+
+    await chrome.evalJs(`(() => {
+      const scroll = document.querySelector('[data-testid="directory-scroll"]');
+      const dt = new DataTransfer();
+      dt.setData('text/x-moz-url', ${JSON.stringify(`http://127.0.0.1:${dufsRwSource.port}/from-port-a.txt\nfrom-port-a.txt`)});
+      dt.setData('text/uri-list', ${JSON.stringify(`http://127.0.0.1:${dufsRwSource.port}/from-port-a.txt\r\n`)});
+      scroll.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      scroll.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+
+    await chrome.waitFor(async () => fs.existsSync(path.join(rwDir, "inbox", "from-port-a.txt")), 10_000);
+    expect(fs.readFileSync(path.join(rwDir, "inbox", "from-port-a.txt"), "utf8")).toBe("payload from port A\n");
     expect(chrome.exceptions).toEqual([]);
   }, 45_000);
 });

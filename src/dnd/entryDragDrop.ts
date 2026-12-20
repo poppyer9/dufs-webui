@@ -20,11 +20,29 @@ export const DUFS_DRAG_MIME = "application/x-dufs-entries";
 export interface DragEntryRef {
   name: string;
   path_type: PathType;
+  downloadUrl?: string | null;
 }
 
 export interface DragEntriesPayload {
+  origin?: string;
+  uriPrefix?: string;
   sourceDir: string;
   entries: DragEntryRef[];
+}
+
+export interface DroppedRemoteUrl {
+  url: string;
+  fileName: string;
+}
+
+let activeLocalDragDir: string | null = null;
+
+export function getActiveLocalDragDir(): string | null {
+  return activeLocalDragDir;
+}
+
+export function clearActiveLocalDrag(): void {
+  activeLocalDragDir = null;
 }
 
 export interface DragOutPayloads {
@@ -116,14 +134,10 @@ export function buildDragOutData(opts: {
   tokenCache?: TokenCache | null;
 }): DragOutPayloads {
   const dirHref = normalizeDirPath(opts.dirHref);
-  const payload: DragEntriesPayload = {
-    sourceDir: dirHref,
-    entries: opts.entries.map((e) => ({ name: e.name, path_type: e.path_type })),
-  };
-  const internalJson = JSON.stringify(payload);
 
   const urls: string[] = [];
   const mozPairs: string[] = [];
+  const payloadEntries: DragEntryRef[] = [];
   for (const entry of opts.entries) {
     const url = buildEntryDownloadUrl({
       client: opts.client,
@@ -133,11 +147,24 @@ export function buildDragOutData(opts: {
       allowArchive: opts.allowArchive,
       tokenCache: opts.tokenCache,
     });
+    payloadEntries.push({
+      name: entry.name,
+      path_type: entry.path_type,
+      downloadUrl: url,
+    });
     if (!url) continue;
     urls.push(url);
     const { fileName } = resolveDownloadFileName(entry);
     mozPairs.push(`${url}\n${fileName.replace(/[\r\n]/g, "_")}`);
   }
+
+  const payload: DragEntriesPayload = {
+    origin: opts.origin || undefined,
+    uriPrefix: opts.client.uriPrefix,
+    sourceDir: dirHref,
+    entries: payloadEntries,
+  };
+  const internalJson = JSON.stringify(payload);
 
   let downloadUrl: string | null = null;
   if (opts.entries.length === 1 && urls.length === 1) {
@@ -170,6 +197,7 @@ export function applyEntryDragStart(
   },
 ): void {
   if (!e.dataTransfer || opts.entries.length === 0) return;
+  activeLocalDragDir = normalizeDirPath(opts.dirHref);
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const data = buildDragOutData({
     client: opts.client,
@@ -211,7 +239,6 @@ export interface FolderDropTargetOptions {
 
 export function createFolderDropHandlers(opts: FolderDropTargetOptions) {
   const normDest = normalizeDirPath(opts.destDir);
-  const normCurrent = normalizeDirPath(opts.currentDir);
 
   return {
     onDragOver(e: React.DragEvent) {
@@ -220,7 +247,10 @@ export function createFolderDropHandlers(opts: FolderDropTargetOptions) {
       e.stopPropagation();
       const internal = hasInternalDragType(e.dataTransfer);
       const isCopy = e.ctrlKey || e.altKey;
-      const sameDirMoveBlocked = internal && !isCopy && normDest === normCurrent;
+      const localDragDir = getActiveLocalDragDir();
+      // Only block same-dir move when the drag originated in this window's current directory;
+      // cross-window / cross-instance drags may target this window's current directory.
+      const sameDirMoveBlocked = internal && !isCopy && localDragDir !== null && normDest === localDragDir;
       const uploadBlocked = opts.allowUpload === false;
 
       if (sameDirMoveBlocked || uploadBlocked) {
@@ -348,18 +378,229 @@ export function parseInternalDragPayload(rawJson: string): DragEntriesPayload | 
     if (!parsed || typeof parsed.sourceDir !== "string" || !Array.isArray(parsed.entries)) {
       return null;
     }
-    const entries: DragEntryRef[] = parsed.entries.filter(
-      (item): item is DragEntryRef =>
-        Boolean(item) && typeof item.name === "string" && typeof item.path_type === "string",
-    );
+    const entries: DragEntryRef[] = parsed.entries
+      .filter(
+        (item): item is DragEntryRef =>
+          Boolean(item) && typeof item.name === "string" && typeof item.path_type === "string",
+      )
+      .map((item) => ({
+        name: item.name,
+        path_type: item.path_type,
+        ...(typeof item.downloadUrl === "string" || item.downloadUrl === null
+          ? { downloadUrl: item.downloadUrl }
+          : {}),
+      }));
     if (entries.length === 0) return null;
     return {
+      ...(typeof parsed.origin === "string" && parsed.origin ? { origin: parsed.origin } : {}),
+      ...(typeof parsed.uriPrefix === "string" && parsed.uriPrefix ? { uriPrefix: parsed.uriPrefix } : {}),
       sourceDir: normalizeDirPath(parsed.sourceDir),
       entries,
     };
   } catch {
     return null;
   }
+}
+
+export function isSameInstanceDragPayload(
+  payload: DragEntriesPayload,
+  currentOrigin: string,
+  currentUriPrefix: string,
+): boolean {
+  if (!payload.origin) return true;
+  if (payload.origin !== currentOrigin) return false;
+  if (payload.uriPrefix && payload.uriPrefix !== currentUriPrefix) return false;
+  return true;
+}
+
+function fileNameFromUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const segments = parsed.pathname.split("/").filter(Boolean);
+    const last = segments.length > 0 ? decodeURIComponent(segments[segments.length - 1]) : "download";
+    if (parsed.searchParams.has("zip") && !last.endsWith(".zip")) {
+      return `${last}.zip`;
+    }
+    return last || "download";
+  } catch {
+    return "download";
+  }
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function extractDroppedRemoteUrls(
+  dataTransfer: Pick<DataTransfer, "getData"> | null | undefined,
+): DroppedRemoteUrl[] {
+  if (!dataTransfer || typeof dataTransfer.getData !== "function") return [];
+
+  const mozRaw = dataTransfer.getData("text/x-moz-url") ?? "";
+  if (mozRaw.trim()) {
+    const lines = mozRaw.replace(/\r\n/g, "\n").split("\n");
+    const out: DroppedRemoteUrl[] = [];
+    for (let i = 0; i < lines.length; i += 2) {
+      const url = lines[i]?.trim() ?? "";
+      const title = lines[i + 1]?.trim() ?? "";
+      if (!url || !isHttpUrl(url)) continue;
+      out.push({ url, fileName: title || fileNameFromUrl(url) });
+    }
+    if (out.length > 0) return out;
+  }
+
+  const uriListRaw = dataTransfer.getData("text/uri-list") ?? "";
+  if (uriListRaw.trim()) {
+    const out: DroppedRemoteUrl[] = [];
+    for (const rawLine of uriListRaw.replace(/\r\n/g, "\n").split("\n")) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || !isHttpUrl(line)) continue;
+      out.push({ url: line, fileName: fileNameFromUrl(line) });
+    }
+    if (out.length > 0) return out;
+  }
+
+  return [];
+}
+
+async function fetchCrossOriginOrThrow(
+  url: string,
+  sourceLabel: string,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
+  try {
+    return await fetchImpl(url);
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        `Cross-origin drop from ${sourceLabel} was blocked (likely CORS). Start the source dufs instance with --enable-cors.`,
+      );
+    }
+    throw err;
+  }
+}
+
+async function fetchRemoteFileEntry(
+  url: string,
+  fileName: string,
+  relativePath: string,
+  sourceLabel: string,
+  fetchImpl: typeof fetch,
+): Promise<DroppedFileItem> {
+  const res = await fetchCrossOriginOrThrow(url, sourceLabel, fetchImpl);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch "${fileName}" from ${sourceLabel} (HTTP ${res.status}).`);
+  }
+  const blob = await res.blob();
+  const type = blob.type || guessDownloadMime(fileName);
+  return {
+    file: new File([blob], fileName, { type }),
+    relativePath,
+  };
+}
+
+async function traverseRemoteDufsDirectory(opts: {
+  origin: string;
+  remoteClient: DufsClient;
+  remoteDirPath: string;
+  relPrefix: string;
+  out: CollectedDropFiles;
+  fetchImpl: typeof fetch;
+}): Promise<boolean> {
+  const listUrl = `${opts.origin}${opts.remoteClient.dirUrl(opts.remoteDirPath)}?json`;
+  const res = await fetchCrossOriginOrThrow(listUrl, opts.origin, opts.fetchImpl);
+  if (res.status === 401 || res.status === 403) {
+    return false;
+  }
+  if (!res.ok) {
+    throw new Error(`Failed to list remote folder "${opts.relPrefix}" from ${opts.origin} (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as { paths?: Array<{ name: string; path_type: PathType }> };
+  const children = Array.isArray(data.paths) ? data.paths : [];
+  if (children.length === 0) {
+    opts.out.emptyDirs.push(opts.relPrefix);
+    return true;
+  }
+  for (const child of children) {
+    const childRel = `${opts.relPrefix}/${child.name}`;
+    if (child.path_type === "Dir" || child.path_type === "SymlinkDir") {
+      const ok = await traverseRemoteDufsDirectory({
+        origin: opts.origin,
+        remoteClient: opts.remoteClient,
+        remoteDirPath: joinDirAndName(opts.remoteDirPath, child.name),
+        relPrefix: childRel,
+        out: opts.out,
+        fetchImpl: opts.fetchImpl,
+      });
+      if (!ok) return false;
+    } else {
+      const fileUrl = `${opts.origin}${opts.remoteClient.entryUrl(opts.remoteDirPath, child.name, false)}`;
+      const item = await fetchRemoteFileEntry(fileUrl, child.name, childRel, opts.origin, opts.fetchImpl);
+      opts.out.files.push(item);
+    }
+  }
+  return true;
+}
+
+export async function collectCrossInstanceDropFiles(opts: {
+  payload?: DragEntriesPayload | null;
+  remoteUrls?: readonly DroppedRemoteUrl[];
+  fetchImpl?: typeof fetch;
+}): Promise<CollectedDropFiles> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const out: CollectedDropFiles = { files: [], emptyDirs: [] };
+
+  if (opts.payload && opts.payload.origin) {
+    const origin = opts.payload.origin;
+    const remoteClient = new DufsClient({ uriPrefix: opts.payload.uriPrefix ?? "/" });
+
+    for (const entry of opts.payload.entries) {
+      const isDir = isDirEntry(entry);
+      const { baseName, fileName } = resolveDownloadFileName(entry);
+
+      if (isDir) {
+        const remoteDirPath = joinDirAndName(opts.payload.sourceDir, entry.name);
+        const listed = await traverseRemoteDufsDirectory({
+          origin,
+          remoteClient,
+          remoteDirPath,
+          relPrefix: baseName,
+          out,
+          fetchImpl,
+        });
+        if (!listed) {
+          if (entry.downloadUrl) {
+            const zipItem = await fetchRemoteFileEntry(entry.downloadUrl, fileName, fileName, origin, fetchImpl);
+            out.files.push(zipItem);
+          } else {
+            throw new Error(`Cannot read remote folder "${baseName}" from ${origin} (authentication required).`);
+          }
+        }
+      } else {
+        const fileUrl = entry.downloadUrl ?? `${origin}${remoteClient.entryUrl(opts.payload.sourceDir, entry.name, false)}`;
+        const item = await fetchRemoteFileEntry(fileUrl, baseName, baseName, origin, fetchImpl);
+        out.files.push(item);
+      }
+    }
+    return out;
+  }
+
+  for (const remote of opts.remoteUrls ?? []) {
+    let sourceLabel = "remote server";
+    try {
+      sourceLabel = new URL(remote.url).origin;
+    } catch {
+      // keep default
+    }
+    const item = await fetchRemoteFileEntry(remote.url, remote.fileName, remote.fileName, sourceLabel, fetchImpl);
+    out.files.push(item);
+  }
+  return out;
 }
 
 export async function executeInternalDrop(opts: {
