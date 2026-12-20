@@ -240,11 +240,14 @@ export function App({ store }: { store: WorkbenchStore }) {
       clearActiveLocalDrag();
       setDropIntent(null);
     };
+    const clearStaleDrag = () => clearActiveLocalDrag();
     window.addEventListener("dragend", clearIntent);
     window.addEventListener("drop", clearIntent);
+    window.addEventListener("mousedown", clearStaleDrag);
     return () => {
       window.removeEventListener("dragend", clearIntent);
       window.removeEventListener("drop", clearIntent);
+      window.removeEventListener("mousedown", clearStaleDrag);
     };
   }, []);
 
@@ -483,6 +486,30 @@ export function App({ store }: { store: WorkbenchStore }) {
     [askConflictDecision, showNotice, store, transferQueue],
   );
 
+  const fetchAndEnqueueRemoteDrop = useCallback(
+    async (
+      normDest: string,
+      noticeText: string,
+      source: Parameters<typeof collectCrossInstanceDropFiles>[0],
+    ) => {
+      const curDir = store.getState().directory;
+      if (normDest === curDir.href && !curDir.allow_upload) {
+        store.setErrorBanner("Uploads are disabled for this directory.");
+        return;
+      }
+      store.setErrorBanner(null);
+      showNotice(noticeText);
+      try {
+        const collected = await collectCrossInstanceDropFiles(source);
+        if (collected.files.length === 0 && collected.emptyDirs.length === 0) return;
+        await enqueueUploadBatch(normDest, collected.files, collected.emptyDirs);
+      } catch (err) {
+        store.setErrorBanner(formatDufsErrorMessage(err));
+      }
+    },
+    [enqueueUploadBatch, showNotice, store],
+  );
+
   const handleDropOnDir = useCallback(
     async (e: React.DragEvent, destDir: string, opts?: { isDirectoryPaneBackground?: boolean }) => {
       clearActiveLocalDrag();
@@ -533,21 +560,11 @@ export function App({ store }: { store: WorkbenchStore }) {
         }
 
         // Cross-instance dufs-webui drop (e.g. another port/origin): fetch from source and upload to target
-        if (normDest === curDir.href && !curDir.allow_upload) {
-          store.setErrorBanner("Uploads are disabled for this directory.");
-          return;
-        }
-        store.setErrorBanner(null);
-        showNotice(
+        await fetchAndEnqueueRemoteDrop(
+          normDest,
           `Fetching ${parsed.entries.length} ${parsed.entries.length === 1 ? "item" : "items"} from ${parsed.origin ?? "remote instance"}…`,
+          { payload: parsed },
         );
-        try {
-          const collected = await collectCrossInstanceDropFiles({ payload: parsed });
-          if (collected.files.length === 0 && collected.emptyDirs.length === 0) return;
-          await enqueueUploadBatch(normDest, collected.files, collected.emptyDirs);
-        } catch (err) {
-          store.setErrorBanner(formatDufsErrorMessage(err));
-        }
         return;
       }
 
@@ -560,21 +577,13 @@ export function App({ store }: { store: WorkbenchStore }) {
       // Cross-process browser drop (e.g. separate Firefox profile/instance where custom MIME is stripped)
       const remoteUrls = extractDroppedRemoteUrls(e.dataTransfer);
       if (remoteUrls.length === 0) return;
-      if (normDest === curDir.href && !curDir.allow_upload) {
-        store.setErrorBanner("Uploads are disabled for this directory.");
-        return;
-      }
-      store.setErrorBanner(null);
-      showNotice(`Fetching ${remoteUrls.length} ${remoteUrls.length === 1 ? "item" : "items"}…`);
-      try {
-        const fetched = await collectCrossInstanceDropFiles({ remoteUrls });
-        if (fetched.files.length === 0 && fetched.emptyDirs.length === 0) return;
-        await enqueueUploadBatch(normDest, fetched.files, fetched.emptyDirs);
-      } catch (err) {
-        store.setErrorBanner(formatDufsErrorMessage(err));
-      }
+      await fetchAndEnqueueRemoteDrop(
+        normDest,
+        `Fetching ${remoteUrls.length} ${remoteUrls.length === 1 ? "item" : "items"}…`,
+        { remoteUrls },
+      );
     },
-    [askConflictDecision, enqueueUploadBatch, showNotice, store],
+    [askConflictDecision, enqueueUploadBatch, fetchAndEnqueueRemoteDrop, showNotice, store],
   );
 
   const startRenameEntry = useCallback(

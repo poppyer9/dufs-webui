@@ -40,7 +40,6 @@ function TreeBranch({
 
   const dropHandlers = createFolderDropHandlers({
     destDir: dirPath,
-    currentDir: state.directory.href,
     onHighlight: (active, intent) => {
       setDragTarget(active ? { kind: "tree", path: dirPath } : null);
       onDropIntentChange?.(intent);
@@ -147,7 +146,6 @@ export function Sidebar({
               const isDropActive = dragTarget?.kind === "pin" && dragTarget.path === pinPath;
               const pinDropHandlers = createFolderDropHandlers({
                 destDir: pinPath,
-                currentDir: state.directory.href,
                 onHighlight: (hovered, intent) => {
                   setDragTarget(hovered ? { kind: "pin", path: pinPath } : null);
                   onDropIntentChange?.(intent);

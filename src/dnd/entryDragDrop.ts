@@ -231,10 +231,41 @@ export function hasInternalDragType(dataTransfer: Pick<DataTransfer, "types"> | 
 
 export interface FolderDropTargetOptions {
   destDir: string;
-  currentDir: string;
   allowUpload?: boolean;
   onHighlight: (active: boolean, intent: DropIntentPreview | null) => void;
   onDropOnDir?: (e: React.DragEvent, destDir: string) => void;
+}
+
+export interface DragOverDecision {
+  allowed: boolean;
+  dropEffect: DataTransfer["dropEffect"];
+  intent: DropIntentPreview | null;
+}
+
+export function resolveDragOverDecision(opts: {
+  dataTransfer: Pick<DataTransfer, "types"> | null | undefined;
+  destDir: string;
+  copyModifier: boolean;
+  allowUpload?: boolean;
+}): DragOverDecision {
+  const normDest = normalizeDirPath(opts.destDir);
+  const internal = hasInternalDragType(opts.dataTransfer);
+  const localDragDir = getActiveLocalDragDir();
+  const sameDirMoveBlocked = internal && !opts.copyModifier && localDragDir !== null && normDest === localDragDir;
+  const uploadBlocked = opts.allowUpload === false;
+
+  if (sameDirMoveBlocked || uploadBlocked) {
+    return { allowed: false, dropEffect: "none", intent: null };
+  }
+
+  return {
+    allowed: true,
+    dropEffect: internal ? (opts.copyModifier ? "copy" : "move") : "copy",
+    intent: {
+      kind: internal ? (opts.copyModifier ? "internal-copy" : "internal-move") : "external-upload",
+      destDir: normDest,
+    },
+  };
 }
 
 export function createFolderDropHandlers(opts: FolderDropTargetOptions) {
@@ -245,25 +276,14 @@ export function createFolderDropHandlers(opts: FolderDropTargetOptions) {
       if (!opts.onDropOnDir) return;
       e.preventDefault();
       e.stopPropagation();
-      const internal = hasInternalDragType(e.dataTransfer);
-      const isCopy = e.ctrlKey || e.altKey;
-      const localDragDir = getActiveLocalDragDir();
-      // Only block same-dir move when the drag originated in this window's current directory;
-      // cross-window / cross-instance drags may target this window's current directory.
-      const sameDirMoveBlocked = internal && !isCopy && localDragDir !== null && normDest === localDragDir;
-      const uploadBlocked = opts.allowUpload === false;
-
-      if (sameDirMoveBlocked || uploadBlocked) {
-        e.dataTransfer.dropEffect = "none";
-        opts.onHighlight(false, null);
-        return;
-      }
-
-      e.dataTransfer.dropEffect = internal ? (isCopy ? "copy" : "move") : "copy";
-      opts.onHighlight(true, {
-        kind: internal ? (isCopy ? "internal-copy" : "internal-move") : "external-upload",
+      const decision = resolveDragOverDecision({
+        dataTransfer: e.dataTransfer,
         destDir: normDest,
+        copyModifier: e.ctrlKey || e.altKey,
+        allowUpload: opts.allowUpload,
       });
+      e.dataTransfer.dropEffect = decision.dropEffect;
+      opts.onHighlight(decision.allowed, decision.intent);
     },
     onDragLeave(e: React.DragEvent) {
       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -427,6 +447,14 @@ function fileNameFromUrl(rawUrl: string): string {
   }
 }
 
+function sanitizeDroppedFileName(raw: string, fallbackUrl: string): string {
+  const cleaned = raw.replace(/[/\\\0\r\n]/g, "_").trim();
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return fileNameFromUrl(fallbackUrl);
+  }
+  return cleaned;
+}
+
 function isHttpUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -449,7 +477,7 @@ export function extractDroppedRemoteUrls(
       const url = lines[i]?.trim() ?? "";
       const title = lines[i + 1]?.trim() ?? "";
       if (!url || !isHttpUrl(url)) continue;
-      out.push({ url, fileName: title || fileNameFromUrl(url) });
+      out.push({ url, fileName: title ? sanitizeDroppedFileName(title, url) : fileNameFromUrl(url) });
     }
     if (out.length > 0) return out;
   }
@@ -504,6 +532,8 @@ async function fetchRemoteFileEntry(
   };
 }
 
+const MAX_REMOTE_DIR_DEPTH = 32;
+
 async function traverseRemoteDufsDirectory(opts: {
   origin: string;
   remoteClient: DufsClient;
@@ -511,7 +541,12 @@ async function traverseRemoteDufsDirectory(opts: {
   relPrefix: string;
   out: CollectedDropFiles;
   fetchImpl: typeof fetch;
+  depth?: number;
 }): Promise<boolean> {
+  const depth = opts.depth ?? 0;
+  if (depth > MAX_REMOTE_DIR_DEPTH) {
+    throw new Error(`Remote folder "${opts.relPrefix}" exceeded maximum nesting depth (${MAX_REMOTE_DIR_DEPTH}).`);
+  }
   const listUrl = `${opts.origin}${opts.remoteClient.dirUrl(opts.remoteDirPath)}?json`;
   const res = await fetchCrossOriginOrThrow(listUrl, opts.origin, opts.fetchImpl);
   if (res.status === 401 || res.status === 403) {
@@ -528,7 +563,7 @@ async function traverseRemoteDufsDirectory(opts: {
   }
   for (const child of children) {
     const childRel = `${opts.relPrefix}/${child.name}`;
-    if (child.path_type === "Dir" || child.path_type === "SymlinkDir") {
+    if (isDirEntry(child)) {
       const ok = await traverseRemoteDufsDirectory({
         origin: opts.origin,
         remoteClient: opts.remoteClient,
@@ -536,6 +571,7 @@ async function traverseRemoteDufsDirectory(opts: {
         relPrefix: childRel,
         out: opts.out,
         fetchImpl: opts.fetchImpl,
+        depth: depth + 1,
       });
       if (!ok) return false;
     } else {
@@ -565,21 +601,23 @@ export async function collectCrossInstanceDropFiles(opts: {
 
       if (isDir) {
         const remoteDirPath = joinDirAndName(opts.payload.sourceDir, entry.name);
+        const dirOut: CollectedDropFiles = { files: [], emptyDirs: [] };
         const listed = await traverseRemoteDufsDirectory({
           origin,
           remoteClient,
           remoteDirPath,
           relPrefix: baseName,
-          out,
+          out: dirOut,
           fetchImpl,
         });
-        if (!listed) {
-          if (entry.downloadUrl) {
-            const zipItem = await fetchRemoteFileEntry(entry.downloadUrl, fileName, fileName, origin, fetchImpl);
-            out.files.push(zipItem);
-          } else {
-            throw new Error(`Cannot read remote folder "${baseName}" from ${origin} (authentication required).`);
-          }
+        if (listed) {
+          out.files.push(...dirOut.files);
+          out.emptyDirs.push(...dirOut.emptyDirs);
+        } else if (entry.downloadUrl) {
+          const zipItem = await fetchRemoteFileEntry(entry.downloadUrl, fileName, fileName, origin, fetchImpl);
+          out.files.push(zipItem);
+        } else {
+          throw new Error(`Cannot read remote folder "${baseName}" from ${origin} (authentication required).`);
         }
       } else {
         const fileUrl = entry.downloadUrl ?? `${origin}${remoteClient.entryUrl(opts.payload.sourceDir, entry.name, false)}`;

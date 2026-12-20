@@ -5,8 +5,7 @@ import type { TokenCache } from "../dnd/tokenCache";
 import {
   applyEntryDragStart,
   createFolderDropHandlers,
-  getActiveLocalDragDir,
-  hasInternalDragType,
+  resolveDragOverDecision,
   type DropIntentPreview,
 } from "../dnd/entryDragDrop";
 import { formatEntryKind, formatEntrySize, formatTimestamp, isImageFile } from "../lib/format";
@@ -282,7 +281,6 @@ export function DirectoryPane({
     const destDir = joinDirAndName(state.directory.href, entry.name);
     return createFolderDropHandlers({
       destDir,
-      currentDir: state.directory.href,
       allowUpload: entry.allow_upload,
       onHighlight: (active, intent) => {
         setUploadDropzoneActive(false);
@@ -525,20 +523,18 @@ export function DirectoryPane({
         onDragOver={(e) => {
           if (!onDropOnDir) return;
           e.preventDefault();
-          const internal = hasInternalDragType(e.dataTransfer);
-          const localDragDir = getActiveLocalDragDir();
-          const isSameWindowSelfDrop = internal && localDragDir !== null && localDragDir === state.directory.href;
-          const allowDrop = !isSameWindowSelfDrop && state.directory.allow_upload;
-          const isCopy = e.ctrlKey || e.altKey;
-          e.dataTransfer.dropEffect = allowDrop ? (internal ? (isCopy ? "copy" : "move") : "copy") : "none";
-          if (allowDrop) {
+          const decision = resolveDragOverDecision({
+            dataTransfer: e.dataTransfer,
+            destDir: state.directory.href,
+            copyModifier: e.ctrlKey || e.altKey,
+            allowUpload: state.directory.allow_upload,
+          });
+          e.dataTransfer.dropEffect = decision.dropEffect;
+          if (decision.allowed) {
             if (!uploadDropzoneActive) {
               setUploadDropzoneActive(true);
             }
-            onDropIntentChange?.({
-              kind: internal ? (isCopy ? "internal-copy" : "internal-move") : "external-upload",
-              destDir: state.directory.href,
-            });
+            onDropIntentChange?.(decision.intent);
           } else if (uploadDropzoneActive) {
             setUploadDropzoneActive(false);
             onDropIntentChange?.(null);

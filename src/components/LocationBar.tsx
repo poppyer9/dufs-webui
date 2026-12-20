@@ -223,7 +223,6 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropInt
         const isCurrent = idx === segments.length - 1;
         const dropHandlers = createFolderDropHandlers({
           destDir: target,
-          currentDir: state.directory.href,
           onHighlight: (active, intent) => {
             setDragOverDir(active ? target : null);
             onDropIntentChange?.(intent);

@@ -350,7 +350,6 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     let highlighted = false;
     const handlers = createFolderDropHandlers({
       destDir: "/dest",
-      currentDir: "/dest",
       onHighlight: (active) => {
         highlighted = active;
       },
@@ -366,17 +365,17 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     expect(dt.dropEffect).toBe("move");
     expect(highlighted).toBe(true);
 
-    // extractDroppedRemoteUrls prefers text/x-moz-url titles and falls back to text/uri-list
+    // extractDroppedRemoteUrls prefers text/x-moz-url titles (sanitizing path separators) and falls back to text/uri-list
     const mozUrls = extractDroppedRemoteUrls({
       getData(type: string) {
         if (type === "text/x-moz-url") {
-          return "http://127.0.0.1:5000/a/foo.txt\nfoo.txt\nhttp://127.0.0.1:5000/a/sub/?zip\nsub.zip";
+          return "http://127.0.0.1:5000/a/foo.txt\n../evil/foo.txt\nhttp://127.0.0.1:5000/a/sub/?zip\nsub.zip";
         }
         return "";
       },
     });
     expect(mozUrls).toEqual([
-      { url: "http://127.0.0.1:5000/a/foo.txt", fileName: "foo.txt" },
+      { url: "http://127.0.0.1:5000/a/foo.txt", fileName: ".._evil_foo.txt" },
       { url: "http://127.0.0.1:5000/a/sub/?zip", fileName: "sub.zip" },
     ]);
 
@@ -428,6 +427,51 @@ describe("Ticket 05 Slice 2: Drag-out payloads, >100-entry readEntries paginatio
     expect(await collected.files[0].file.text()).toBe("doc-body");
     expect(await collected.files[1].file.text()).toBe("inside-body");
     expect(collected.emptyDirs).toEqual(["bundle/empty"]);
+
+    // Partial folder traversal hitting 401 on a nested subdir discards partial files and falls back cleanly to ?zip
+    const partialAuthPayload = parseInternalDragPayload(
+      JSON.stringify({
+        origin: "http://127.0.0.1:5000",
+        uriPrefix: "/",
+        sourceDir: "/src",
+        entries: [{ name: "restricted", path_type: "Dir", downloadUrl: "http://127.0.0.1:5000/src/restricted/?zip&token=t1" }],
+      }),
+    )!;
+    const partialAuthFetch = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u === "http://127.0.0.1:5000/src/restricted/?json") {
+        return new Response(
+          JSON.stringify({
+            paths: [
+              { name: "public.txt", path_type: "File" },
+              { name: "secret", path_type: "Dir" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u === "http://127.0.0.1:5000/src/restricted/public.txt") return new Response("pub", { status: 200 });
+      if (u === "http://127.0.0.1:5000/src/restricted/secret/?json") return new Response("Unauthorized", { status: 401 });
+      if (u === "http://127.0.0.1:5000/src/restricted/?zip&token=t1") return new Response("ZIPDATA", { status: 200 });
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const fallbackZip = await collectCrossInstanceDropFiles({ payload: partialAuthPayload, fetchImpl: partialAuthFetch });
+    expect(fallbackZip.files.map((f) => f.relativePath)).toEqual(["restricted.zip"]);
+
+    // Cyclic SymlinkDir stops at depth guard instead of infinite recursion
+    const cyclicPayload = parseInternalDragPayload(
+      JSON.stringify({
+        origin: "http://127.0.0.1:5000",
+        uriPrefix: "/",
+        sourceDir: "/src",
+        entries: [{ name: "loop", path_type: "SymlinkDir", downloadUrl: null }],
+      }),
+    )!;
+    const cyclicFetch = (async () =>
+      new Response(JSON.stringify({ paths: [{ name: "loop", path_type: "SymlinkDir" }] }), { status: 200 })) as typeof fetch;
+    await expect(
+      collectCrossInstanceDropFiles({ payload: cyclicPayload, fetchImpl: cyclicFetch }),
+    ).rejects.toThrow("maximum nesting depth");
 
     // CORS TypeError produces actionable --enable-cors guidance
     const corsFailFetch = (async () => {

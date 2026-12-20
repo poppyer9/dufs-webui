@@ -412,6 +412,33 @@ describe("Ticket 05 E2E: Unified DnD, -a ?tokengen pre-minting, nested OS drops,
 
     await chrome.waitFor(async () => fs.existsSync(path.join(rwDir, "inbox", "from-port-a.txt")), 10_000);
     expect(fs.readFileSync(path.join(rwDir, "inbox", "from-port-a.txt"), "utf8")).toBe("payload from port A\n");
+
+    // 4. Same-instance cross-window MOVE onto Directory Pane background (/inbox -> /)
+    const sameInstancePayload = JSON.stringify({
+      origin: `http://127.0.0.1:${dufsRw.port}`,
+      uriPrefix: "/",
+      sourceDir: "/inbox",
+      entries: [{ name: "from-port-a.txt", path_type: "File" }],
+    });
+    await chrome.clickSelector('[data-breadcrumb-dir="/"]');
+    await chrome.waitFor(() => chrome.evalJs<boolean>(`location.pathname === "/"`));
+    // Remove earlier copy at root so MOVE lands cleanly without conflict prompt
+    fs.rmSync(path.join(rwDir, "from-port-a.txt"), { force: true });
+
+    await chrome.evalJs(`(() => {
+      const scroll = document.querySelector('[data-testid="directory-scroll"]');
+      const dt = new DataTransfer();
+      dt.setData('application/x-dufs-entries', ${JSON.stringify(sameInstancePayload)});
+      scroll.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      scroll.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+
+    await chrome.waitFor(
+      async () =>
+        fs.existsSync(path.join(rwDir, "from-port-a.txt")) &&
+        !fs.existsSync(path.join(rwDir, "inbox", "from-port-a.txt")),
+      10_000,
+    );
     expect(chrome.exceptions).toEqual([]);
   }, 45_000);
 });
