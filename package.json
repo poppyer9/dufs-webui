@@ -1,6 +1,6 @@
 {
   "name": "dufs-webui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Modern desktop-style web UI and custom --assets theme for dufs (>= 0.47)",
   "license": "MIT",
   "type": "module",
