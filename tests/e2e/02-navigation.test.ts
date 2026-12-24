@@ -10,6 +10,13 @@ import {
   type DufsInstance,
 } from "./harness";
 
+const PKG_VERSION = (
+  JSON.parse(fs.readFileSync(path.join(import.meta.dir, "..", "..", "package.json"), "utf8")) as { version: string }
+).version;
+const EXPECTED_VERSION_RE = new RegExp(
+  `^${PKG_VERSION.replaceAll(".", "\\.")}(?:-\\d{8}\\.(?:[0-9a-f]{7,}|nogit))?$`,
+);
+
 // Minimal 1x1 PNG bytes
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -354,11 +361,11 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     expect(renderedRows).toBeGreaterThan(10);
     expect(renderedRows).toBeLessThan(80);
 
-    // Verify build version (0.1.0-<YYYYMMDD>.<sha>) and live favicon assets under root dufs
+    // Verify build version (<pkgVersion> or <pkgVersion>-<YYYYMMDD>.<sha>) and live favicon assets under root dufs
     const rootMetaVer = await chrome.evalJs<string>(
       `document.querySelector('meta[name="app-version"]')?.getAttribute('content') ?? ''`,
     );
-    expect(rootMetaVer).toMatch(/^0\.1\.0-\d{8}\.(?:[0-9a-f]{7,}|nogit)$/);
+    expect(rootMetaVer).toMatch(EXPECTED_VERSION_RE);
     const rootUiVer = await chrome.evalJs<string>(
       `document.querySelector('[data-testid="app-version"]')?.textContent?.trim() ?? ''`,
     );
