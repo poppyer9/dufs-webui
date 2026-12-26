@@ -815,6 +815,11 @@
 .wb-md a {
   color: var(--accent-blue);
 }
+.wb-md img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
 
 .wb-table-scroll {
   flex: 1;

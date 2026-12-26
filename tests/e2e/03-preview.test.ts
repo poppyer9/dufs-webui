@@ -63,10 +63,14 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
     fixtureDir = fs.mkdtempSync(path.join(SCRATCH_E2E_DIR, "fixture-03-"));
     noHashDir = fs.mkdtempSync(path.join(SCRATCH_E2E_DIR, "fixture-03-nohash-"));
 
-    // README with safe Markdown + XSS payloads that DOMPurify must strip
+    // README with safe Markdown, a wide 1440x900 image (must fit container), + XSS payloads that DOMPurify must strip
+    fs.writeFileSync(
+      path.join(fixtureDir, "wide-banner.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900"><rect width="1440" height="900" fill="#2563eb"/></svg>',
+    );
     fs.writeFileSync(
       path.join(fixtureDir, "README.md"),
-      '# Project Notes\n\n<img src="x" onerror="window.__xssImgFired=true">\n<script>window.__xssScriptFired=true;</script>\n\n- Alpha\n- Beta\n',
+      '# Project Notes\n\n![Wide banner](wide-banner.svg)\n\n<img src="x" onerror="window.__xssImgFired=true">\n<script>window.__xssScriptFired=true;</script>\n\n- Alpha\n- Beta\n',
     );
 
     // 5 MB multi-line .log file with distinct HEAD and TAIL markers
@@ -163,6 +167,37 @@ describe("Ticket 03 E2E: Inspector, 64 KB Range slices, Quick Look, structured v
         toolbarAbovePreview: true,
         sameBackground: true,
       });
+
+      // Wide Markdown image scales down to fit the Inspector container instead of overflowing at 1440px
+      await chrome.waitFor(() =>
+        chrome.evalJs<boolean>(`(() => {
+          const img = document.querySelector('[data-testid="inspector-readme"] img[alt="Wide banner"]');
+          return Boolean(img && img.complete && img.naturalWidth === 1440);
+        })()`),
+      );
+      const mdImgMetrics = await chrome.evalJs<{
+        renderedWidth: number;
+        renderedHeight: number;
+        naturalWidth: number;
+        mdClientWidth: number;
+        mdScrollWidth: number;
+      }>(`(() => {
+        const md = document.querySelector('[data-testid="inspector-readme"]');
+        const img = md.querySelector('img[alt="Wide banner"]');
+        const r = img.getBoundingClientRect();
+        return {
+          renderedWidth: Math.round(r.width),
+          renderedHeight: Math.round(r.height),
+          naturalWidth: img.naturalWidth,
+          mdClientWidth: md.clientWidth,
+          mdScrollWidth: md.scrollWidth,
+        };
+      })()`);
+      expect(mdImgMetrics.naturalWidth).toBe(1440);
+      expect(mdImgMetrics.renderedWidth).toBeGreaterThan(0);
+      expect(mdImgMetrics.renderedWidth).toBeLessThanOrEqual(mdImgMetrics.mdClientWidth);
+      expect(mdImgMetrics.mdScrollWidth).toBeLessThanOrEqual(mdImgMetrics.mdClientWidth + 1);
+      expect(Math.round((mdImgMetrics.renderedHeight / mdImgMetrics.renderedWidth) * 16)).toBe(10);
 
       // 5 MB log file -> 206 Partial Content (65536 bytes), Head -> Tail -> Load Earlier
       responses.length = 0;
