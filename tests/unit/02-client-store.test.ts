@@ -780,5 +780,40 @@ describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", (
     expect(store.getState().historyIndex).toBe(1);
     expect(store.getState().historyMaxIndex).toBe(1);
     expect(pushed.at(-1)).toEqual({ url: "/logs/", dirHref: "/logs", idx: 1 });
+
+    // Back to / (index 0, max 1), then pushCurrentHistory (cancelled dirty-editor popstate) truncates forward stack
+    await store.handlePopState("/", "", { dirHref: "/", wbHistoryIndex: 0 });
+    expect(store.canGoBack()).toBe(false);
+    expect(store.canGoForward()).toBe(true);
+    store.pushCurrentHistory();
+    expect(store.getState().historyIndex).toBe(0);
+    expect(store.getState().historyMaxIndex).toBe(0);
+    expect(store.canGoForward()).toBe(false);
+
+    // Deep-link entry boot (?view / ?edit) stamps wbHistoryIndex: 0 preserving entry URL
+    const entryReplaced: Array<{ url: string; dirHref: string; idx: number }> = [];
+    const entryStore = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/", transport }),
+      storage: null,
+      pushHistory: () => {},
+      replaceHistory: (url, dirHref, idx) => entryReplaced.push({ url, dirHref, idx }),
+    });
+    await entryStore.hydrateFromBase64(
+      encodeBase64Utf8(
+        JSON.stringify({
+          href: "/runs/summary.md",
+          kind: "View",
+          uri_prefix: "/",
+          allow_upload: true,
+          allow_delete: true,
+          auth: false,
+          user: null,
+          editable: true,
+        }),
+      ),
+    );
+    expect(entryReplaced).toEqual([{ url: "/runs/summary.md", dirHref: "/runs", idx: 0 }]);
+    expect(entryStore.getState().historyIndex).toBe(0);
+    expect(entryStore.getState().historyMaxIndex).toBe(0);
   });
 });

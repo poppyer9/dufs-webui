@@ -1124,7 +1124,7 @@ textarea.wb-editor {
 
 .wb-ctx-nav-btn:disabled {
   color: var(--ink-muted);
-  opacity: 0.42;
+  opacity: 0.48;
   cursor: not-allowed;
 }
 

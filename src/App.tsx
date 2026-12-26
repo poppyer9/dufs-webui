@@ -744,17 +744,25 @@ export function App({ store }: { store: WorkbenchStore }) {
     [store],
   );
 
+  const goBack = useCallback(() => {
+    if (store.canGoBack()) window.history.back();
+  }, [store]);
+
+  const goForward = useCallback(() => {
+    if (store.canGoForward()) window.history.forward();
+  }, [store]);
+
   const handleContextMenuAction = useCallback(
     async (action: ContextMenuActionId) => {
       if (!contextMenu) return;
       const cur = store.getState();
 
       if (action === "back") {
-        if (cur.historyIndex > 0) window.history.back();
+        goBack();
         return;
       }
       if (action === "forward") {
-        if (cur.historyIndex < cur.historyMaxIndex) window.history.forward();
+        goForward();
         return;
       }
       if (action === "refresh") {
@@ -869,6 +877,8 @@ export function App({ store }: { store: WorkbenchStore }) {
       copySignedLink,
       copyUrlToClipboard,
       downloadDirArchive,
+      goBack,
+      goForward,
       handleCopySignedLink,
       handlePaste,
       openEntry,
@@ -917,21 +927,6 @@ export function App({ store }: { store: WorkbenchStore }) {
         void store.goUp();
         return;
       }
-      if (e.altKey && e.key === "ArrowLeft") {
-        if (store.getState().historyIndex > 0) {
-          e.preventDefault();
-          window.history.back();
-        }
-        return;
-      }
-      if (e.altKey && e.key === "ArrowRight") {
-        const cur = store.getState();
-        if (cur.historyIndex < cur.historyMaxIndex) {
-          e.preventDefault();
-          window.history.forward();
-        }
-        return;
-      }
 
       // Recursive Search shortcuts: Ctrl+K or Ctrl+Shift+F (never Ctrl+F!)
       if (
@@ -956,6 +951,17 @@ export function App({ store }: { store: WorkbenchStore }) {
       }
 
       if (modalOpenRef.current) return;
+
+      if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        goBack();
+        return;
+      }
+      if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        goForward();
+        return;
+      }
 
       const cur = store.getState();
       const visible = store.getVisibleEntries();
@@ -1038,6 +1044,7 @@ export function App({ store }: { store: WorkbenchStore }) {
       }
       if (e.key.toLowerCase() === "r" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        setContextMenu(null);
         void store.refresh({ refreshTree: true });
         return;
       }
@@ -1118,6 +1125,8 @@ export function App({ store }: { store: WorkbenchStore }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     contextMenu,
+    goBack,
+    goForward,
     handlePaste,
     openQuickLookOn,
     requestDeleteEntries,
@@ -1177,11 +1186,9 @@ export function App({ store }: { store: WorkbenchStore }) {
             type="button"
             className="wb-btn wb-btn-icon"
             data-testid="nav-back-btn"
-            disabled={state.historyIndex <= 0}
+            disabled={!store.canGoBack()}
             title="Back (Alt+Left)"
-            onClick={() => {
-              if (state.historyIndex > 0) window.history.back();
-            }}
+            onClick={goBack}
           >
             <ArrowLeft size={14} />
           </button>
@@ -1495,8 +1502,8 @@ export function App({ store }: { store: WorkbenchStore }) {
           x={contextMenu.x}
           y={contextMenu.y}
           items={contextMenuItems}
-          canGoBack={state.historyIndex > 0}
-          canGoForward={state.historyIndex < state.historyMaxIndex}
+          canGoBack={store.canGoBack()}
+          canGoForward={store.canGoForward()}
           onAction={(id) => void handleContextMenuAction(id)}
           onClose={() => setContextMenu(null)}
         />

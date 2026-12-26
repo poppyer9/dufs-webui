@@ -165,7 +165,7 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
     chrome.clearRequests();
     await chrome.pressKey("r");
-    await chrome.waitFor(() => chrome.evalJs<boolean>(`true`) && Promise.resolve(chrome.requests.some((req) => req.url.endsWith("/datasets/?json"))));
+    await chrome.waitFor(() => Promise.resolve(chrome.requests.some((req) => req.url.endsWith("/datasets/?json"))));
 
     // Full page reload (Ctrl-R equivalent) while inside /datasets/ keeps Sidebar tree expanded
     await chrome.cdp.send("Page.reload");

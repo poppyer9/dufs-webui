@@ -318,8 +318,9 @@ function defaultStorage(): StorageLike | null {
 export interface WorkbenchStoreOptions {
   client?: DufsClient;
   storage?: StorageLike | null;
-  pushHistory?: (url: string, dirHref: string, historyIndex?: number) => void;
+  pushHistory?: (url: string, dirHref: string, historyIndex: number) => void;
   replaceHistory?: (url: string, dirHref: string, historyIndex: number) => void;
+  readHistoryState?: () => unknown;
   parsePopState?: (pathname: string, search: string) => string;
   setTitle?: (title: string) => void;
   viewportWidth?: number;
@@ -328,8 +329,9 @@ export interface WorkbenchStoreOptions {
 export class WorkbenchStore {
   readonly client: DufsClient;
   private readonly storage: StorageLike | null;
-  private readonly pushHistoryFn: (url: string, dirHref: string, historyIndex?: number) => void;
+  private readonly pushHistoryFn: (url: string, dirHref: string, historyIndex: number) => void;
   private readonly replaceHistoryFn: (url: string, dirHref: string, historyIndex: number) => void;
+  private readonly readHistoryStateFn: () => unknown;
   private readonly parsePopStateFn: (pathname: string, search: string) => string;
   private readonly setTitleFn: (title: string) => void;
   private listeners = new Set<() => void>();
@@ -362,6 +364,11 @@ export class WorkbenchStore {
               window.history.replaceState({ ...prev, dirHref, wbHistoryIndex: historyIndex }, "", url);
             }
           });
+    this.readHistoryStateFn =
+      options?.readHistoryState ??
+      (options?.pushHistory
+        ? () => null
+        : () => (typeof window !== "undefined" ? window.history?.state : null));
     this.parsePopStateFn =
       options?.parsePopState ??
       ((pathname) => browserPathToDirHref(this.client.uriPrefix, pathname));
@@ -472,12 +479,11 @@ export class WorkbenchStore {
   }
 
   async hydrateFromBase64(base64Payload: string): Promise<void> {
-    const existingIdx =
-      typeof window !== "undefined" ? readHistoryIndex(window.history?.state) : null;
+    const existingIdx = readHistoryIndex(this.readHistoryStateFn());
+    const historyIndex = existingIdx ?? 0;
     const boot = parseInitialPayload(base64Payload);
     if (boot.mode === "index") {
       this.client.uriPrefix = boot.directory.uri_prefix;
-      const historyIndex = existingIdx ?? 0;
       if (existingIdx === null) {
         this.replaceHistoryFn(this.client.dirUrl(boot.directory.href), boot.directory.href, historyIndex);
       }
@@ -498,7 +504,13 @@ export class WorkbenchStore {
     }
 
     this.client.uriPrefix = boot.payload.uri_prefix;
-    const historyIndex = existingIdx ?? 0;
+    if (existingIdx === null) {
+      const currentHref =
+        typeof window !== "undefined" && window.location?.href
+          ? window.location.href
+          : this.client.entryUrl(boot.parentHref, boot.targetName, false);
+      this.replaceHistoryFn(currentHref, boot.parentHref, historyIndex);
+    }
     this.emit({
       historyIndex,
       historyMaxIndex: historyIndex,
@@ -541,14 +553,15 @@ export class WorkbenchStore {
 
       this.setTitleFn(`Index of ${dir.href} - dufs-webui`);
       const push = options?.pushHistory !== false;
+      const nextHistoryIndex = this.state.historyIndex + 1;
       const historyPatch = push
         ? {
-            historyIndex: this.state.historyIndex + 1,
-            historyMaxIndex: this.state.historyIndex + 1,
+            historyIndex: nextHistoryIndex,
+            historyMaxIndex: nextHistoryIndex,
           }
         : {};
       if (push) {
-        this.pushHistoryFn(this.client.dirUrl(dir.href), dir.href, historyPatch.historyIndex);
+        this.pushHistoryFn(this.client.dirUrl(dir.href), dir.href, nextHistoryIndex);
       }
 
       this.emit({
@@ -587,9 +600,21 @@ export class WorkbenchStore {
     await this.navigateTo(getParentDirHref(this.state.directory.href));
   }
 
+  canGoBack(): boolean {
+    return this.state.historyIndex > 0;
+  }
+
+  canGoForward(): boolean {
+    return this.state.historyIndex < this.state.historyMaxIndex;
+  }
+
   pushCurrentHistory(): void {
     const dirHref = this.state.directory.href;
-    this.pushHistoryFn(this.client.dirUrl(dirHref), dirHref, this.state.historyIndex);
+    const historyIndex = this.state.historyIndex;
+    this.pushHistoryFn(this.client.dirUrl(dirHref), dirHref, historyIndex);
+    if (this.state.historyMaxIndex !== historyIndex) {
+      this.emit({ historyMaxIndex: historyIndex });
+    }
   }
 
   async handlePopState(pathname: string, search = "", historyState?: unknown): Promise<void> {
