@@ -266,7 +266,7 @@ export function App({ store }: { store: WorkbenchStore }) {
   }, [state.pendingEntryOpen, state.loading, state.directory.paths, store]);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (e: PopStateEvent) => {
       if (editorDirtyRef.current && !window.confirm("You have unsaved changes. Leave this page anyway?")) {
         store.pushCurrentHistory();
         return;
@@ -274,7 +274,7 @@ export function App({ store }: { store: WorkbenchStore }) {
       setQuickLook({ open: false, activeName: null, editing: false });
       setRenamingName(null);
       setContextMenu(null);
-      void store.handlePopState(window.location.pathname, window.location.search);
+      void store.handlePopState(window.location.pathname, window.location.search, e.state);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -749,6 +749,19 @@ export function App({ store }: { store: WorkbenchStore }) {
       if (!contextMenu) return;
       const cur = store.getState();
 
+      if (action === "back") {
+        if (cur.historyIndex > 0) window.history.back();
+        return;
+      }
+      if (action === "forward") {
+        if (cur.historyIndex < cur.historyMaxIndex) window.history.forward();
+        return;
+      }
+      if (action === "refresh") {
+        await store.refresh({ refreshTree: true });
+        return;
+      }
+
       if (contextMenu.kind === "dir") {
         const { dirPath } = contextMenu;
         switch (action) {
@@ -769,9 +782,6 @@ export function App({ store }: { store: WorkbenchStore }) {
             break;
           case "pin":
             if (dirPath !== "/") store.togglePin(dirPath);
-            break;
-          case "refresh":
-            await store.refresh({ refreshTree: true });
             break;
         }
         return;
@@ -852,9 +862,6 @@ export function App({ store }: { store: WorkbenchStore }) {
         case "new-file":
           setNameDialog("file");
           break;
-        case "refresh":
-          await store.refresh({ refreshTree: true });
-          break;
       }
     },
     [
@@ -908,6 +915,21 @@ export function App({ store }: { store: WorkbenchStore }) {
       if (e.altKey && e.key === "ArrowUp") {
         e.preventDefault();
         void store.goUp();
+        return;
+      }
+      if (e.altKey && e.key === "ArrowLeft") {
+        if (store.getState().historyIndex > 0) {
+          e.preventDefault();
+          window.history.back();
+        }
+        return;
+      }
+      if (e.altKey && e.key === "ArrowRight") {
+        const cur = store.getState();
+        if (cur.historyIndex < cur.historyMaxIndex) {
+          e.preventDefault();
+          window.history.forward();
+        }
         return;
       }
 
@@ -1012,6 +1034,11 @@ export function App({ store }: { store: WorkbenchStore }) {
           e.preventDefault();
           openQuickLookOn(targetEntry.name, true);
         }
+        return;
+      }
+      if (e.key.toLowerCase() === "r" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        void store.refresh({ refreshTree: true });
         return;
       }
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1150,8 +1177,11 @@ export function App({ store }: { store: WorkbenchStore }) {
             type="button"
             className="wb-btn wb-btn-icon"
             data-testid="nav-back-btn"
-            title="Back"
-            onClick={() => window.history.back()}
+            disabled={state.historyIndex <= 0}
+            title="Back (Alt+Left)"
+            onClick={() => {
+              if (state.historyIndex > 0) window.history.back();
+            }}
           >
             <ArrowLeft size={14} />
           </button>
@@ -1465,6 +1495,8 @@ export function App({ store }: { store: WorkbenchStore }) {
           x={contextMenu.x}
           y={contextMenu.y}
           items={contextMenuItems}
+          canGoBack={state.historyIndex > 0}
+          canGoForward={state.historyIndex < state.historyMaxIndex}
           onAction={(id) => void handleContextMenuAction(id)}
           onClose={() => setContextMenu(null)}
         />

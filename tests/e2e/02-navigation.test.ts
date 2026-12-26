@@ -105,6 +105,18 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     const inspectorText = await chrome.evalJs<string>(`document.querySelector('[data-testid="inspector"]').innerText`);
     expect(inspectorText).toContain("read-write");
 
+    // Initial root load: Tier 1 Back disabled, context menu nav row has Back/Forward disabled & Refresh enabled (no duplicate text row)
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(true);
+    await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
+    await chrome.waitForSelector('[data-testid="context-menu"]');
+    const initialCtxNav = await chrome.evalJs<{ backDisabled: boolean; forwardDisabled: boolean; refreshCount: number }>(`({
+      backDisabled: document.querySelector('[data-ctx-action="back"]').disabled,
+      forwardDisabled: document.querySelector('[data-ctx-action="forward"]').disabled,
+      refreshCount: document.querySelectorAll('[data-ctx-action="refresh"]').length,
+    })`);
+    expect(initialCtxNav).toEqual({ backDisabled: true, forwardDisabled: true, refreshCount: 1 });
+    await chrome.pressKey("Escape");
+
     // Place a window sentinel to prove subsequent navigation NEVER reloads the page
     await chrome.evalJs(`window.__spaSentinel = "alive";`);
 
@@ -120,6 +132,7 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     // Double-click "datasets" folder to navigate via ?json without reload, then right-click Refresh -> Sidebar tree stays expanded!
     await chrome.dblClickSelector('[data-entry-name="datasets"]');
     await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(false);
     await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
     await chrome.waitForSelector('[data-ctx-action="refresh"]');
     await chrome.clickSelector('[data-ctx-action="refresh"]');
@@ -128,6 +141,31 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
       `Boolean(document.querySelector('[data-tree-dir="/runs"]')) && Boolean(document.querySelector('[data-tree-dir="/runs/2026-12-09"]'))`,
     );
     expect(treeStillExpanded).toBe(true);
+
+    // Context menu Back -> returns to "/", Forward enabled; Context menu Forward -> returns to "/datasets/"
+    await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
+    await chrome.waitForSelector('[data-ctx-action="back"]:not(:disabled)');
+    await chrome.clickSelector('[data-ctx-action="back"]');
+    await chrome.waitForSelector('[data-entry-name="alpha.txt"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/");
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(true);
+
+    await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
+    await chrome.waitForSelector('[data-ctx-action="forward"]:not(:disabled)');
+    await chrome.clickSelector('[data-ctx-action="forward"]');
+    await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
+
+    // Alt+Left / Alt+Right / R shortcuts
+    await chrome.pressKey("ArrowLeft", { modifiers: 1 });
+    await chrome.waitForSelector('[data-entry-name="alpha.txt"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/");
+    await chrome.pressKey("ArrowRight", { modifiers: 1 });
+    await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
+    chrome.clearRequests();
+    await chrome.pressKey("r");
+    await chrome.waitFor(() => chrome.evalJs<boolean>(`true`) && Promise.resolve(chrome.requests.some((req) => req.url.endsWith("/datasets/?json"))));
 
     // Full page reload (Ctrl-R equivalent) while inside /datasets/ keeps Sidebar tree expanded
     await chrome.cdp.send("Page.reload");

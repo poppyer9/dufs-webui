@@ -1095,6 +1095,39 @@ textarea.wb-editor {
   margin: 4px 2px;
 }
 
+.wb-ctx-nav-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+}
+
+.wb-ctx-nav-btn {
+  height: 28px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wb-ctx-nav-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.wb-ctx-nav-btn:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
+}
+
+.wb-ctx-nav-btn:disabled {
+  color: var(--ink-muted);
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
 .wb-ctx-item {
   width: 100%;
   border: none;

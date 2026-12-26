@@ -1,10 +1,13 @@
 import { useRef } from "react";
+import { ArrowLeft, ArrowRight, RotateCw } from "lucide-react";
 import { isDirEntry, joinDirAndName, type DirectoryData, type Entry } from "../api/dufsClient";
 import { isEditableCandidate } from "../preview/fileClassify";
 import { canDeleteEntry, canMoveEntry, formatDeniedReason } from "./fileOps";
 import { clampPopoverPosition, useModalKeys, useOutsideDismiss } from "./useModalKeys";
 
 export type ContextMenuActionId =
+  | "back"
+  | "forward"
   | "open"
   | "quick-look"
   | "edit"
@@ -98,20 +101,13 @@ export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOp
     items.push(buildCopySignedLinkItem(!directory.allow_archive));
   }
 
-  items.push(
-    {
-      id: "pin",
-      label: isPinned ? "Unpin from Sidebar" : "Pin to Sidebar",
-      disabled: isRoot,
-      reason: isRoot ? "Root directory stays pinned" : undefined,
-      dividerBefore: true,
-    },
-    {
-      id: "refresh",
-      label: "Refresh",
-      disabled: false,
-    },
-  );
+  items.push({
+    id: "pin",
+    label: isPinned ? "Unpin from Sidebar" : "Pin to Sidebar",
+    disabled: isRoot,
+    reason: isRoot ? "Root directory stays pinned" : undefined,
+    dividerBefore: true,
+  });
 
   return items;
 }
@@ -154,11 +150,6 @@ export function buildContextMenuItems(opts: BuildContextMenuOptions): ContextMen
         label: isPinned ? "Unpin Directory" : "Pin to Sidebar",
         disabled: false,
         dividerBefore: true,
-      },
-      {
-        id: "refresh",
-        label: "Refresh",
-        disabled: false,
       },
     ];
     if (directory.allow_archive) {
@@ -359,18 +350,46 @@ export interface ContextMenuProps {
   x: number;
   y: number;
   items: readonly ContextMenuItem[];
+  canGoBack?: boolean;
+  canGoForward?: boolean;
   onAction: (id: ContextMenuActionId) => void;
   onClose: () => void;
 }
 
-export function ContextMenu({ x, y, items, onAction, onClose }: ContextMenuProps) {
+export function ContextMenu({
+  x,
+  y,
+  items,
+  canGoBack = false,
+  canGoForward = false,
+  onAction,
+  onClose,
+}: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useModalKeys({ onEscape: onClose });
   useOutsideDismiss(menuRef, onClose);
 
-  const estimatedHeight = items.length * 30 + 20;
-  const { left, top } = clampPopoverPosition(x, y, 252, Math.min(estimatedHeight, 460));
+  const estimatedHeight = 39 + items.length * 30 + 20;
+  const { left, top } = clampPopoverPosition(x, y, 252, Math.min(estimatedHeight, 500));
+
+  const navActions: ReadonlyArray<{
+    id: "back" | "forward" | "refresh";
+    label: string;
+    title: string;
+    disabled: boolean;
+    Icon: typeof ArrowLeft;
+  }> = [
+    { id: "back", label: "Back", title: "Back (Alt+Left)", disabled: !canGoBack, Icon: ArrowLeft },
+    { id: "forward", label: "Forward", title: "Forward (Alt+Right)", disabled: !canGoForward, Icon: ArrowRight },
+    { id: "refresh", label: "Refresh", title: "Refresh (R)", disabled: false, Icon: RotateCw },
+  ];
+
+  const triggerAction = (id: ContextMenuActionId, disabled: boolean) => {
+    if (disabled) return;
+    onClose();
+    onAction(id);
+  };
 
   return (
     <div
@@ -381,6 +400,24 @@ export function ContextMenu({ x, y, items, onAction, onClose }: ContextMenuProps
       style={{ left, top }}
       onContextMenu={(e) => e.preventDefault()}
     >
+      <div className="wb-ctx-nav-row" role="group" aria-label="Navigation">
+        {navActions.map(({ id, label, title, disabled, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="menuitem"
+            className="wb-ctx-nav-btn"
+            data-ctx-action={id}
+            aria-label={label}
+            title={title}
+            disabled={disabled}
+            onClick={() => triggerAction(id, disabled)}
+          >
+            <Icon size={14} />
+          </button>
+        ))}
+      </div>
+      {items.length > 0 && <div className="wb-ctx-divider" />}
       {items.map((item) => (
         <div key={item.id}>
           {item.dividerBefore && <div className="wb-ctx-divider" />}
@@ -392,11 +429,7 @@ export function ContextMenu({ x, y, items, onAction, onClose }: ContextMenuProps
             data-danger={item.danger ? "true" : undefined}
             disabled={item.disabled}
             title={item.reason}
-            onClick={() => {
-              if (item.disabled) return;
-              onClose();
-              onAction(item.id);
-            }}
+            onClick={() => triggerAction(item.id, item.disabled)}
           >
             <div className="wb-ctx-main">
               <span>{item.label}</span>

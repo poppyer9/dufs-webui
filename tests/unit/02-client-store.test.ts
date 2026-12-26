@@ -709,4 +709,76 @@ describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", (
       mtime: 146,
     });
   });
+
+  test("tracks in-app historyIndex and historyMaxIndex across navigate, popstate, truncation, and refresh", async () => {
+    const makePayload = (href: string) => ({
+      href,
+      kind: "Index",
+      uri_prefix: "/",
+      allow_upload: true,
+      allow_delete: true,
+      dir_exists: true,
+      auth: false,
+      user: null,
+      paths: [],
+    });
+
+    const transport: DufsTransport = {
+      async request(url) {
+        if (url === "/?json") return new Response(JSON.stringify(makePayload("/")), { status: 200 });
+        if (url === "/runs/?json") return new Response(JSON.stringify(makePayload("/runs")), { status: 200 });
+        if (url === "/datasets/?json") return new Response(JSON.stringify(makePayload("/datasets")), { status: 200 });
+        if (url === "/logs/?json") return new Response(JSON.stringify(makePayload("/logs")), { status: 200 });
+        return new Response("Not Found", { status: 404 });
+      },
+    };
+
+    const pushed: Array<{ url: string; dirHref: string; idx: number | undefined }> = [];
+    const replaced: Array<{ url: string; dirHref: string; idx: number }> = [];
+    const store = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/", transport }),
+      storage: null,
+      pushHistory: (url, dirHref, idx) => pushed.push({ url, dirHref, idx }),
+      replaceHistory: (url, dirHref, idx) => replaced.push({ url, dirHref, idx }),
+    });
+
+    await store.hydrateFromBase64(encodeBase64Utf8(JSON.stringify(makePayload("/"))));
+    expect(store.getState().historyIndex).toBe(0);
+    expect(store.getState().historyMaxIndex).toBe(0);
+    expect(replaced).toEqual([{ url: "/", dirHref: "/", idx: 0 }]);
+
+    await store.navigateTo("/runs");
+    await store.navigateTo("/datasets");
+    expect(store.getState().historyIndex).toBe(2);
+    expect(store.getState().historyMaxIndex).toBe(2);
+    expect(pushed).toEqual([
+      { url: "/runs/", dirHref: "/runs", idx: 1 },
+      { url: "/datasets/", dirHref: "/datasets", idx: 2 },
+    ]);
+
+    // Back to /runs (index 1) -> max remains 2 so Forward is enabled
+    await store.handlePopState("/runs/", "", { dirHref: "/runs", wbHistoryIndex: 1 });
+    expect(store.getState().historyIndex).toBe(1);
+    expect(store.getState().historyMaxIndex).toBe(2);
+
+    // Refresh preserves history bounds
+    await store.refresh();
+    expect(store.getState().historyIndex).toBe(1);
+    expect(store.getState().historyMaxIndex).toBe(2);
+
+    // Forward to /datasets (index 2)
+    await store.handlePopState("/datasets/", "", { dirHref: "/datasets", wbHistoryIndex: 2 });
+    expect(store.getState().historyIndex).toBe(2);
+    expect(store.getState().historyMaxIndex).toBe(2);
+
+    // Back to / (index 0), then navigate to /logs truncates forward stack (max becomes 1)
+    await store.handlePopState("/", "", { dirHref: "/", wbHistoryIndex: 0 });
+    expect(store.getState().historyIndex).toBe(0);
+    expect(store.getState().historyMaxIndex).toBe(2);
+
+    await store.navigateTo("/logs");
+    expect(store.getState().historyIndex).toBe(1);
+    expect(store.getState().historyMaxIndex).toBe(1);
+    expect(pushed.at(-1)).toEqual({ url: "/logs/", dirHref: "/logs", idx: 1 });
+  });
 });

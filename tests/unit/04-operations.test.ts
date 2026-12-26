@@ -557,8 +557,15 @@ describe("Slice 3: Recursive Search reveal and Auth signed links", () => {
       "copy-url",
       "copy-signed-link",
       "pin",
-      "refresh",
     ]);
+    const emptyPaneItems = buildContextMenuItems({
+      directory: authDir,
+      selectedEntries: [],
+      hasClipboard: false,
+      isSearchMode: false,
+      pinnedDirs: ["/"],
+    });
+    expect(emptyPaneItems.find((i) => i.id === "refresh")).toBeUndefined();
     const rootPin = rootItems.find((i) => i.id === "pin");
     expect(rootPin?.label).toBe("Unpin from Sidebar");
     expect(rootPin?.disabled).toBe(true);
