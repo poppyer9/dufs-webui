@@ -1178,6 +1178,7 @@ export function App({ store }: { store: WorkbenchStore }) {
             className="wb-btn wb-btn-icon"
             data-testid="nav-up-btn"
             disabled={state.directory.href === "/"}
+            aria-label="Up"
             title="Up (Backspace / Alt+Up)"
             onClick={() => void store.goUp()}
           >

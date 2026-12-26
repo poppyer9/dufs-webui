@@ -163,10 +163,12 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     await chrome.clickSelector('[data-testid="nav-back-btn"]');
     await chrome.waitForSelector('[data-entry-name="alpha.txt"]');
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/");
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(true);
     expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-forward-btn"]').disabled`)).toBe(false);
     await chrome.clickSelector('[data-testid="nav-forward-btn"]');
     await chrome.waitForSelector('[data-entry-name="shards.csv"]');
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(false);
     expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-forward-btn"]').disabled`)).toBe(true);
 
     // Alt+Left / Alt+Right / R shortcuts
