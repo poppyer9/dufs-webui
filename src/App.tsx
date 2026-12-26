@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   ClipboardPaste,
   Copy,
@@ -1187,10 +1188,22 @@ export function App({ store }: { store: WorkbenchStore }) {
             className="wb-btn wb-btn-icon"
             data-testid="nav-back-btn"
             disabled={!store.canGoBack()}
+            aria-label="Back"
             title="Back (Alt+Left)"
             onClick={goBack}
           >
             <ArrowLeft size={14} />
+          </button>
+          <button
+            type="button"
+            className="wb-btn wb-btn-icon"
+            data-testid="nav-forward-btn"
+            disabled={!store.canGoForward()}
+            aria-label="Forward"
+            title="Forward (Alt+Right)"
+            onClick={goForward}
+          >
+            <ArrowRight size={14} />
           </button>
         </div>
 

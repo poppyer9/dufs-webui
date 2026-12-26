@@ -105,8 +105,9 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     const inspectorText = await chrome.evalJs<string>(`document.querySelector('[data-testid="inspector"]').innerText`);
     expect(inspectorText).toContain("read-write");
 
-    // Initial root load: Tier 1 Back disabled, context menu nav row has Back/Forward disabled & Refresh enabled (no duplicate text row)
+    // Initial root load: Tier 1 Back/Forward disabled, context menu nav row has Back/Forward disabled & Refresh enabled (no duplicate text row)
     expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(true);
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-forward-btn"]').disabled`)).toBe(true);
     await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
     await chrome.waitForSelector('[data-testid="context-menu"]');
     const initialCtxNav = await chrome.evalJs<{ backDisabled: boolean; forwardDisabled: boolean; refreshCount: number }>(`({
@@ -133,6 +134,7 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     await chrome.dblClickSelector('[data-entry-name="datasets"]');
     await chrome.waitForSelector('[data-entry-name="shards.csv"]');
     expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(false);
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-forward-btn"]').disabled`)).toBe(true);
     await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
     await chrome.waitForSelector('[data-ctx-action="refresh"]');
     await chrome.clickSelector('[data-ctx-action="refresh"]');
@@ -149,12 +151,23 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     await chrome.waitForSelector('[data-entry-name="alpha.txt"]');
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/");
     expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-back-btn"]').disabled`)).toBe(true);
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-forward-btn"]').disabled`)).toBe(false);
 
     await chrome.clickSelector('[data-testid="directory-scroll"]', { button: "right" });
     await chrome.waitForSelector('[data-ctx-action="forward"]:not(:disabled)');
     await chrome.clickSelector('[data-ctx-action="forward"]');
     await chrome.waitForSelector('[data-entry-name="shards.csv"]');
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
+
+    // Tier 1 Back / Forward buttons
+    await chrome.clickSelector('[data-testid="nav-back-btn"]');
+    await chrome.waitForSelector('[data-entry-name="alpha.txt"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/");
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-forward-btn"]').disabled`)).toBe(false);
+    await chrome.clickSelector('[data-testid="nav-forward-btn"]');
+    await chrome.waitForSelector('[data-entry-name="shards.csv"]');
+    expect(await chrome.evalJs<string>("location.pathname")).toBe("/datasets/");
+    expect(await chrome.evalJs<boolean>(`document.querySelector('[data-testid="nav-forward-btn"]').disabled`)).toBe(true);
 
     // Alt+Left / Alt+Right / R shortcuts
     await chrome.pressKey("ArrowLeft", { modifiers: 1 });

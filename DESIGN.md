@@ -21,7 +21,7 @@
 
 ```text
 +---------------------------------------------------------------------------------------------------+
-| Tier 1 (40px): [Up][Back]  ( Pill Location Bar: Breadcrumb segments / Alt+L input + Pin )  [Filter] [Search ⌘K] |
+| Tier 1 (40px): [Up][Back][Forward] ( Pill Location Bar: Breadcrumb segments / Alt+L input + Pin ) [Filter] [Search ⌘K] |
 +---------------------------------------------------------------------------------------------------+
 | Tier 2 (36px): [Sidebar] | [New Folder][Upload][Cut][Copy][Download .zip]  [Details|Icons][Theme][Inspector] |
 +--------------------+-------------------------------------------------------+----------------------+
@@ -111,7 +111,7 @@ Themes follow OS `prefers-color-scheme` on first visit and persist explicit over
 ### 5.1 Two-Tier Toolbar
 
 - **Tier 1 (`40px`, `--bg-elevated`, `border-bottom: 1px solid var(--border-subtle)`):**
-  - Left: `Up` (`Backspace` / `Alt+Up`) and `Back` (`history.back()`) `26px`-high buttons.
+  - Left: `Up` (`Backspace` / `Alt+Up`), `Back` (`Alt+Left`), and `Forward` (`Alt+Right`) `26px`-high buttons (`Back`/`Forward` disable at in-app history bounds).
   - Center (`flex: 1`): Recessed pill **Location Bar** (`height: 28px`, `border-radius: 999px`, `--bg-sunken`, `1px solid var(--border-hairline)`). Renders clickable **Breadcrumb** chips separated by `/` (`wb-crumb-sep`), with the current **Directory** chip highlighted (`--bg-elevated`, `font-weight: 600`), a `ChevronDown` (`11px`) sibling-switcher dropdown on each non-root chip, and a right-aligned `Pin` toggle button. Clicking blank space inside the pill or pressing `Alt+L` switches to a focus-selected monospace `<input>` (`Enter` navigates, `Esc` cancels).
   - Right: Instant local **Filter** pill input (`/` shortcut, `width: 175px`, `height: 28px`, `border-radius: 999px`, clears on `Esc` or clear button) and `Search ⌘K` button (`Ctrl+K` / `Ctrl+Shift+F` when `allow_search` is true).
 - **Tier 2 (`36px`, `--bg-surface`, `border-bottom: 1px solid var(--border-hairline)`):**
