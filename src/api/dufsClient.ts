@@ -258,6 +258,24 @@ export function buildAbsolutePathUrl(uriPrefix: string, entryPath: string, isDir
   return isDir ? `${prefix}${encoded}/` : `${prefix}${encoded}`;
 }
 
+function decodePathSegment(seg: string): string {
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
+}
+
+export function getUriPrefixLabel(uriPrefix?: string | null): string | null {
+  const prefix = normalizeUriPrefix(uriPrefix);
+  if (prefix === "/") return null;
+  const segments = prefix.split("/").filter(Boolean);
+  const last = segments[segments.length - 1];
+  if (!last) return null;
+  const decoded = decodePathSegment(last).trim();
+  return decoded.length > 0 ? decoded : null;
+}
+
 export function browserPathToDirHref(uriPrefix: string, pathname: string): string {
   const prefix = normalizeUriPrefix(uriPrefix);
   let rel = pathname;
@@ -275,13 +293,7 @@ export function browserPathToDirHref(uriPrefix: string, pathname: string): strin
   const decodedSegments = rel
     .split("/")
     .filter((s) => s.length > 0)
-    .map((seg) => {
-      try {
-        return decodeURIComponent(seg);
-      } catch {
-        return seg;
-      }
-    });
+    .map(decodePathSegment);
   return decodedSegments.length === 0 ? "/" : `/${decodedSegments.join("/")}`;
 }
 

@@ -817,7 +817,9 @@ describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", (
     expect(entryStore.getState().historyIndex).toBe(0);
     expect(entryStore.getState().historyMaxIndex).toBe(0);
   });
+});
 
+describe("resolveRootLabel", () => {
   test("resolves serve root label from host override, uri_prefix, or default Files", () => {
     const g = globalThis as { __DUFS_ROOT_LABEL__?: unknown };
     const prev = g.__DUFS_ROOT_LABEL__;
@@ -827,6 +829,7 @@ describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", (
       expect(resolveRootLabel("/")).toBe("Files");
       expect(resolveRootLabel("/photos/")).toBe("photos");
       expect(resolveRootLabel("/team/shared%20files")).toBe("shared files");
+      expect(resolveRootLabel("/%20/")).toBe("Files");
       expect(resolveRootLabel("/%E0%A4%A/")).toBe("%E0%A4%A");
 
       g.__DUFS_ROOT_LABEL__ = "   ";

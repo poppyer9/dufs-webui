@@ -1,4 +1,4 @@
-import { isDirEntry, normalizeUriPrefix, type Entry } from "../api/dufsClient";
+import { getUriPrefixLabel, isDirEntry, type Entry } from "../api/dufsClient";
 
 export const DEFAULT_ROOT_LABEL = "Files";
 
@@ -7,19 +7,7 @@ export function resolveRootLabel(uriPrefix?: string | null): string {
   if (typeof override === "string" && override.trim().length > 0) {
     return override.trim();
   }
-  const normalized = normalizeUriPrefix(uriPrefix);
-  if (normalized !== "/") {
-    const segs = normalized.split("/").filter(Boolean);
-    const last = segs[segs.length - 1];
-    if (last) {
-      try {
-        return decodeURIComponent(last);
-      } catch {
-        return last;
-      }
-    }
-  }
-  return DEFAULT_ROOT_LABEL;
+  return getUriPrefixLabel(uriPrefix) ?? DEFAULT_ROOT_LABEL;
 }
 
 export function formatBytes(bytes: number): string {

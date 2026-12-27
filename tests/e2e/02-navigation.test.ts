@@ -23,6 +23,14 @@ const TINY_PNG = Buffer.from(
   "base64",
 );
 
+async function readRootLabels(chrome: ChromeSession): Promise<{ pin: string; tree: string; crumb: string }> {
+  return chrome.evalJs<{ pin: string; tree: string; crumb: string }>(`({
+    pin: document.querySelector('[data-pin-dir="/"]')?.textContent?.trim() ?? '',
+    tree: document.querySelector('[data-tree-dir="/"]')?.textContent?.trim() ?? '',
+    crumb: document.querySelector('[data-breadcrumb-dir="/"]')?.textContent?.trim() ?? '',
+  })`);
+}
+
 async function assertFaviconsLoaded(chrome: ChromeSession, expectedPrefix?: string): Promise<void> {
   const iconUrls = await chrome.evalJs<string[]>(
     `Array.from(document.querySelectorAll('link[rel="icon"]')).map((l) => l.href)`,
@@ -122,12 +130,7 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     await chrome.evalJs(`window.__spaSentinel = "alive";`);
 
     // Lazy Sidebar tree expand of /runs without changing Directory Pane away from "/"
-    const rootLabels = await chrome.evalJs<{ pin: string; tree: string; crumb: string }>(`({
-      pin: document.querySelector('[data-pin-dir="/"]')?.textContent?.trim() ?? '',
-      tree: document.querySelector('[data-tree-dir="/"]')?.textContent?.trim() ?? '',
-      crumb: document.querySelector('[data-breadcrumb-dir="/"]')?.textContent?.trim() ?? '',
-    })`);
-    expect(rootLabels).toEqual({ pin: "Files", tree: "Files", crumb: "Files" });
+    expect(await readRootLabels(chrome)).toEqual({ pin: "Files", tree: "Files", crumb: "Files" });
 
     await chrome.clickSelector('[data-tree-toggle="/runs"]');
     await chrome.waitFor(() =>
@@ -441,12 +444,7 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/sub/");
     await chrome.waitForSelector('[data-entry-name="docs"]');
 
-    const prefixLabels = await chrome.evalJs<{ pin: string; tree: string; crumb: string }>(`({
-      pin: document.querySelector('[data-pin-dir="/"]')?.textContent?.trim() ?? '',
-      tree: document.querySelector('[data-tree-dir="/"]')?.textContent?.trim() ?? '',
-      crumb: document.querySelector('[data-breadcrumb-dir="/"]')?.textContent?.trim() ?? '',
-    })`);
-    expect(prefixLabels).toEqual({ pin: "sub", tree: "sub", crumb: "sub" });
+    expect(await readRootLabels(chrome)).toEqual({ pin: "sub", tree: "sub", crumb: "sub" });
 
     await assertFaviconsLoaded(chrome, "/sub/");
 
