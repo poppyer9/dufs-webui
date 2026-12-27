@@ -851,3 +851,45 @@ describe("resolveRootLabel", () => {
     }
   });
 });
+
+describe("WorkbenchStore narrow viewport defaults vs saved prefs", () => {
+  test("collapses sidebar and inspector by default on narrow viewports, respects saved prefs, and ignores 0px initial layout", () => {
+    const emptyMap = new Map<string, string>();
+    const emptyStorage: StorageLike = {
+      getItem: (k) => emptyMap.get(k) ?? null,
+      setItem: (k, v) => void emptyMap.set(k, v),
+    };
+
+    const narrowDefault = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/" }),
+      storage: emptyStorage,
+      viewportWidth: 853,
+    });
+    expect(narrowDefault.getState().sidebarOpen).toBe(false);
+    expect(narrowDefault.getState().inspectorOpen).toBe(false);
+
+    const savedMap = new Map<string, string>([
+      ["dufs_sidebar_open", "true"],
+      ["dufs_inspector_open", "true"],
+    ]);
+    const savedStorage: StorageLike = {
+      getItem: (k) => savedMap.get(k) ?? null,
+      setItem: (k, v) => void savedMap.set(k, v),
+    };
+    const narrowSaved = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/" }),
+      storage: savedStorage,
+      viewportWidth: 853,
+    });
+    expect(narrowSaved.getState().sidebarOpen).toBe(true);
+    expect(narrowSaved.getState().inspectorOpen).toBe(true);
+
+    const zeroViewport = new WorkbenchStore({
+      client: new DufsClient({ uriPrefix: "/" }),
+      storage: emptyStorage,
+      viewportWidth: 0,
+    });
+    expect(zeroViewport.getState().sidebarOpen).toBe(true);
+    expect(zeroViewport.getState().inspectorOpen).toBe(true);
+  });
+});

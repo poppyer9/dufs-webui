@@ -378,7 +378,8 @@ export class WorkbenchStore {
         if (typeof document !== "undefined") document.title = title;
       });
 
-    const narrow = (options?.viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1440)) < 960;
+    const viewportWidth = options?.viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1440);
+    const narrow = viewportWidth > 0 && viewportWidth < 960;
     const savedSort = readJsonPref<{ key?: SortKey; asc?: boolean }>(this.storage, "dufs_sort", {});
     const savedView = this.storage?.getItem("dufs_view_mode");
     const savedPins = readJsonPref<string[]>(this.storage, "dufs_pinned_dirs", ["/"]);
@@ -396,9 +397,9 @@ export class WorkbenchStore {
       sortAsc: typeof savedSort.asc === "boolean" ? savedSort.asc : true,
       filter: "",
       theme,
-      sidebarOpen: narrow ? false : readBoolPref(this.storage, "dufs_sidebar_open", true),
+      sidebarOpen: readBoolPref(this.storage, "dufs_sidebar_open", !narrow),
       sidebarWidth: readNumberPref(this.storage, "dufs_sidebar_width", 204, 160, 340),
-      inspectorOpen: narrow ? false : readBoolPref(this.storage, "dufs_inspector_open", true),
+      inspectorOpen: readBoolPref(this.storage, "dufs_inspector_open", !narrow),
       inspectorWidth: readNumberPref(this.storage, "dufs_inspector_width", 320, INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH),
       detailsColWidths: clampDetailsColWidths(savedCols),
       pinnedDirs: savedPins.length > 0 ? savedPins.map(normalizeDirPath) : ["/"],
