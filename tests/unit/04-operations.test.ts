@@ -569,7 +569,7 @@ describe("Slice 3: Recursive Search reveal and Auth signed links", () => {
     const rootPin = rootItems.find((i) => i.id === "pin");
     expect(rootPin?.label).toBe("Unpin from Sidebar");
     expect(rootPin?.disabled).toBe(true);
-    expect(rootPin?.reason).toContain("Root");
+    expect(rootPin?.reason).toContain("Serve root");
 
     const subItems = buildDirectoryContextMenuItems({
       dirPath: "/runs/eval",

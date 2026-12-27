@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolveRootLabel } from "../../src/lib/format";
 import {
   DufsApiError,
   DufsClient,
@@ -815,5 +816,35 @@ describe("Virtualization windowing (10,000 entries) & postbuild HTML rewrite", (
     expect(entryReplaced).toEqual([{ url: "/runs/summary.md", dirHref: "/runs", idx: 0 }]);
     expect(entryStore.getState().historyIndex).toBe(0);
     expect(entryStore.getState().historyMaxIndex).toBe(0);
+  });
+
+  test("resolves serve root label from host override, uri_prefix, or default Files", () => {
+    const g = globalThis as { __DUFS_ROOT_LABEL__?: unknown };
+    const prev = g.__DUFS_ROOT_LABEL__;
+    try {
+      delete g.__DUFS_ROOT_LABEL__;
+      expect(resolveRootLabel()).toBe("Files");
+      expect(resolveRootLabel("/")).toBe("Files");
+      expect(resolveRootLabel("/photos/")).toBe("photos");
+      expect(resolveRootLabel("/team/shared%20files")).toBe("shared files");
+      expect(resolveRootLabel("/%E0%A4%A/")).toBe("%E0%A4%A");
+
+      g.__DUFS_ROOT_LABEL__ = "   ";
+      expect(resolveRootLabel("/")).toBe("Files");
+      expect(resolveRootLabel("/photos/")).toBe("photos");
+
+      g.__DUFS_ROOT_LABEL__ = "  ai_workspace  ";
+      expect(resolveRootLabel("/")).toBe("ai_workspace");
+      expect(resolveRootLabel("/photos/")).toBe("ai_workspace");
+
+      g.__DUFS_ROOT_LABEL__ = 42;
+      expect(resolveRootLabel("/")).toBe("Files");
+    } finally {
+      if (prev === undefined) {
+        delete g.__DUFS_ROOT_LABEL__;
+      } else {
+        g.__DUFS_ROOT_LABEL__ = prev;
+      }
+    }
   });
 });

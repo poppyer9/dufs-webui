@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Folder, Pin, X } from "lucide-react";
 import { joinDirAndName } from "../api/dufsClient";
 import { createFolderDropHandlers, type DropIntentPreview } from "../dnd/entryDragDrop";
 import { startHorizontalResize } from "../lib/dragResize";
+import { resolveRootLabel } from "../lib/format";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 
 type SidebarDropTarget = { kind: "pin" | "tree"; path: string } | null;
@@ -133,6 +134,7 @@ export function Sidebar({
   const state = useWorkbenchState(store);
   const [dragTarget, setDragTarget] = useState<SidebarDropTarget>(null);
   if (!state.sidebarOpen) return null;
+  const rootLabel = resolveRootLabel(state.directory.uri_prefix);
 
   return (
     <>
@@ -141,7 +143,7 @@ export function Sidebar({
           <div className="wb-section-title">Pinned Directories</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {state.pinnedDirs.map((pinPath) => {
-              const label = pinPath === "/" ? "Root (/)" : pinPath.split("/").pop() || pinPath;
+              const label = pinPath === "/" ? rootLabel : pinPath.split("/").pop() || pinPath;
               const active = state.directory.href === pinPath;
               const isDropActive = dragTarget?.kind === "pin" && dragTarget.path === pinPath;
               const pinDropHandlers = createFolderDropHandlers({
@@ -200,7 +202,7 @@ export function Sidebar({
           <TreeBranch
             store={store}
             dirPath="/"
-            label="/"
+            label={rootLabel}
             depth={0}
             dragTarget={dragTarget}
             setDragTarget={setDragTarget}

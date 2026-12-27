@@ -8,6 +8,7 @@ import {
   type Entry,
 } from "../api/dufsClient";
 import { createFolderDropHandlers, type DropIntentPreview } from "../dnd/entryDragDrop";
+import { resolveRootLabel } from "../lib/format";
 import { clampPopoverPosition, useModalKeys, useOutsideDismiss } from "../operations/useModalKeys";
 import { useWorkbenchState, type WorkbenchStore } from "../state/workbenchStore";
 
@@ -205,6 +206,7 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropInt
 
   const segments = state.directory.href === "/" ? [""] : state.directory.href.split("/");
   const isPinned = state.pinnedDirs.includes(state.directory.href);
+  const rootLabel = resolveRootLabel(state.directory.uri_prefix);
 
   return (
     <div
@@ -219,7 +221,7 @@ export function LocationBar({ store, editing, setEditing, onDropOnDir, onDropInt
     >
       {segments.map((seg, idx) => {
         const target = idx === 0 ? "/" : segments.slice(0, idx + 1).join("/");
-        const label = idx === 0 ? "Root" : seg;
+        const label = idx === 0 ? rootLabel : seg;
         const isCurrent = idx === segments.length - 1;
         const dropHandlers = createFolderDropHandlers({
           destDir: target,

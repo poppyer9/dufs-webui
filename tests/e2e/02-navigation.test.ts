@@ -122,10 +122,17 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     await chrome.evalJs(`window.__spaSentinel = "alive";`);
 
     // Lazy Sidebar tree expand of /runs without changing Directory Pane away from "/"
+    const rootLabels = await chrome.evalJs<{ pin: string; tree: string; crumb: string }>(`({
+      pin: document.querySelector('[data-pin-dir="/"]')?.textContent?.trim() ?? '',
+      tree: document.querySelector('[data-tree-dir="/"]')?.textContent?.trim() ?? '',
+      crumb: document.querySelector('[data-breadcrumb-dir="/"]')?.textContent?.trim() ?? '',
+    })`);
+    expect(rootLabels).toEqual({ pin: "Files", tree: "Files", crumb: "Files" });
+
     await chrome.clickSelector('[data-tree-toggle="/runs"]');
     await chrome.waitFor(() =>
       chrome.evalJs<boolean>(
-        `Boolean(document.querySelector('[data-tree-dir="/runs/2026-12-09"]')) && document.querySelector('[data-testid="location-bar"]').innerText.includes('Root')`,
+        `Boolean(document.querySelector('[data-tree-dir="/runs/2026-12-09"]')) && document.querySelector('[data-testid="location-bar"]').innerText.includes('Files')`,
       ),
     );
     expect(chrome.requests.some((r) => r.url.endsWith("/runs/?json"))).toBe(true);
@@ -433,6 +440,13 @@ describe("Ticket 02 E2E: live dufs + headless Chrome CDP navigation & selection"
     await chrome.navigate(dufsPrefix.baseUrl);
     expect(await chrome.evalJs<string>("location.pathname")).toBe("/sub/");
     await chrome.waitForSelector('[data-entry-name="docs"]');
+
+    const prefixLabels = await chrome.evalJs<{ pin: string; tree: string; crumb: string }>(`({
+      pin: document.querySelector('[data-pin-dir="/"]')?.textContent?.trim() ?? '',
+      tree: document.querySelector('[data-tree-dir="/"]')?.textContent?.trim() ?? '',
+      crumb: document.querySelector('[data-breadcrumb-dir="/"]')?.textContent?.trim() ?? '',
+    })`);
+    expect(prefixLabels).toEqual({ pin: "sub", tree: "sub", crumb: "sub" });
 
     await assertFaviconsLoaded(chrome, "/sub/");
 

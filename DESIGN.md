@@ -28,11 +28,11 @@
 | Sidebar (204px)    | Directory Pane (flex: 1; min-width: 0)                | Inspector (320px)    |
 |                    |                                                       |                      |
 | Pinned Directories |  Name ↑                 Kind       Size     Modified  | Header               |
-|  - Root (/)        |  ---------------------------------------------------  | -------------------- |
+|  - Files           |  ---------------------------------------------------  | -------------------- |
 |  - 2026-12-09-...  |  [dir] checkpoints      Folder  4 items  2026-12-09  | Metadata Table       |
 |                    |  [log] train-worker-0   log      4.8 GB  2026-12-09  | (Kind/Size/Modified/ |
 | Folders            |  ...                                                  |  Permissions/Hash)   |
-|  > /               |                                                       | -------------------- |
+|  > Files           |                                                       | -------------------- |
 |    > runs          |  (or Tactile Icons Grid: minmax(164px, 1fr) tiles)    | [QL][Edit][↓] [Modes]|
 |      > 2026-12-09  |                                                       | -------------------- |
 |                    |                                                       | Preview Stage (flex) |

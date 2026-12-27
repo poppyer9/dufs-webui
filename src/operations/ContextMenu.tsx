@@ -105,7 +105,7 @@ export function buildDirectoryContextMenuItems(opts: BuildDirectoryContextMenuOp
     id: "pin",
     label: isPinned ? "Unpin from Sidebar" : "Pin to Sidebar",
     disabled: isRoot,
-    reason: isRoot ? "Root directory stays pinned" : undefined,
+    reason: isRoot ? "Serve root stays pinned" : undefined,
     dividerBefore: true,
   });
 
